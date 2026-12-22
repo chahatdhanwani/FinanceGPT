@@ -102,8 +102,9 @@ def test_verification_preserves_compatibility_warnings() -> None:
 
 def test_post_synthesis_audit_catches_ungrounded_numbers_and_urls() -> None:
     st = _base_valid_state()
+    st["financial_data"]["TEST"]["statements_by_period"]["2025-12-31"]["capital_expenditures"] = -50_000_000.0
     good_text = (
-        "Gross margin was 50.0% and current ratio was 2.00x on December 21, 2026 "
+        "Gross margin was 50.0%, current ratio was 2.00x, and CapEx was $50.0M on December 21, 2026 "
         "(`https://example.com`, [AAPL_10-K_2026-09-26.pdf])."
     )
     good_audit = audit_final_response(good_text, st)

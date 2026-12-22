@@ -172,3 +172,26 @@ def test_conversational_followup_ticker_carryover() -> None:
     )
     assert set(tickers2) == {"AAPL", "MSFT"}
     assert intent2 == "comparison"
+
+
+def test_bounded_post_synthesis_correction_pass() -> None:
+    # Synthesis first outputs hallucinated 99.5%, then bounded correction fixes it to 50.0%
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(content="", tool_calls=[{"name": "financial_data", "args": {"tickers": ["AAPL"]}, "id": "c1"}]),
+            AIMessage(content="", tool_calls=[{"name": "financial_calculator", "args": {"tickers": ["AAPL"]}, "id": "c2"}]),
+            AIMessage(content="Tools done."),
+            AIMessage(content="## Executive Summary\nGross margin was 99.5%."),
+            AIMessage(content="## Executive Summary\nGross margin was 50.0%."),
+        ]
+    )
+    with patch("agents.orchestrator.run_financial_data_tool", side_effect=_mock_financial_data_tool):
+        result = run_finsight_query(
+            user_query="What is Apple's gross margin?",
+            llm_factory=lambda: fake_llm,
+        )
+    audit = result["verification_status"]["post_synthesis_audit"]
+    assert audit["correction_attempted"] is True
+    assert audit["correction_resolved"] is True
+    assert audit["numbers_verified"] is True
+    assert "50.0%" in result["final_response"]

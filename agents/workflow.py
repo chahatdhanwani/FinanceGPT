@@ -273,10 +273,38 @@ def build_finsight_graph(
         ]
         response = invoke_with_backoff(llm, synth_msgs)
         final_text = _message_text(response)
+        tok = extract_token_usage(response)
 
         # Post-synthesis audit against verified tool outputs & source_references
         post_audit = audit_final_response(final_text, state)
+        correction_attempted = False
+        correction_resolved = False
+        if not post_audit["citations_verified"] or not post_audit["numbers_verified"]:
+            correction_attempted = True
+            corr_msgs = [
+                SystemMessage(content=SYNTHESIS_SYSTEM_PROMPT),
+                HumanMessage(
+                    content=(
+                        "CORRECTION REQUIRED: Your draft response contained unverified URLs or numerical figures "
+                        f"(unmatched_urls={post_audit['unmatched_urls']}, unmatched_numbers={post_audit['unmatched_numbers']}).\n"
+                        "Rewrite the response using ONLY exact numbers and verbatim URLs present in the verified state below. "
+                        "If a figure cannot be grounded directly in the verified state, OMIT that figure and explicitly state the limitation.\n\n"
+                        f"Draft response:\n{final_text}\n\n"
+                        f"Verified state:\n{json.dumps(synthesis_payload, default=str)}"
+                    )
+                ),
+            ]
+            corr_resp = invoke_with_backoff(llm, corr_msgs)
+            final_text = _message_text(corr_resp)
+            c_tok = extract_token_usage(corr_resp)
+            tok["input_tokens"] += c_tok["input_tokens"]
+            tok["output_tokens"] += c_tok["output_tokens"]
+            post_audit = audit_final_response(final_text, state)
+            correction_resolved = post_audit["citations_verified"] and post_audit["numbers_verified"]
+
         ver_status = dict(ver_status)
+        post_audit["correction_attempted"] = correction_attempted
+        post_audit["correction_resolved"] = correction_resolved
         ver_status["post_synthesis_audit"] = post_audit
         notice_lines: List[str] = []
         if not post_audit["citations_verified"]:
@@ -292,12 +320,11 @@ def build_finsight_graph(
                 f"Post-synthesis numerical audit flagged unverified figure(s): {post_audit['unmatched_numbers']}"
             )
             notice_lines.append(
-                f"- **Numerical Verification Notice:** The following figure(s) could not be matched directly to verified tool outputs (may reflect unverified rounding/deltas): {', '.join(post_audit['unmatched_numbers'])}"
+                f"- **Numerical Verification Notice:** After bounded correction, the following figure(s) could not be matched directly to verified tool outputs and should be treated as unverified: {', '.join(post_audit['unmatched_numbers'])}"
             )
         if notice_lines:
             final_text = final_text.rstrip() + "\n\n---\n**Automated Post-Synthesis Verification Notices:**\n" + "\n".join(notice_lines)
 
-        tok = extract_token_usage(response)
         prev_usage = dict(state.get("token_usage", {}) or {})
         in_total = int(prev_usage.get("input_tokens", 0)) + tok["input_tokens"]
         out_total = int(prev_usage.get("output_tokens", 0)) + tok["output_tokens"]

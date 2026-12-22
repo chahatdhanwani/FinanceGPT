@@ -154,11 +154,12 @@ def _collect_verified_numbers(state: Dict[str, Any]) -> Set[float]:
             f = float(v)
         except (TypeError, ValueError):
             return
-        nums.add(f)
-        # Allow scaled representations (thousands, millions, billions, trillions) and percentage (x100)
-        for scale in (1e3, 1e6, 1e9, 1e12):
-            nums.add(f / scale)
-        nums.add(f * 100.0)
+        for candidate in (f, abs(f)):
+            nums.add(candidate)
+            # Allow scaled representations (thousands, millions, billions, trillions) and percentage (x100)
+            for scale in (1e3, 1e6, 1e9, 1e12):
+                nums.add(candidate / scale)
+            nums.add(candidate * 100.0)
 
     for cdata in (state.get("financial_data") or {}).values():
         if not isinstance(cdata, dict):
