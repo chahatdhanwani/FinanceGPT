@@ -1,0 +1,1 @@
+"""FinSight Streamlit UI components."""
