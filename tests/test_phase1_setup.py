@@ -8,8 +8,9 @@ from scripts.collect_datasets import _is_safe_public_url
 
 
 def test_demo_companies_configured() -> None:
-    expected = {"AAPL", "MSFT", "NVDA", "AMZN", "TSLA"}
-    assert set(DEMO_COMPANIES.keys()) == expected
+    assert len(DEMO_COMPANIES) == 25
+    for core in ("AAPL", "MSFT", "NVDA", "AMZN", "TSLA", "JPM", "XOM", "JNJ", "WMT", "CAT"):
+        assert core in DEMO_COMPANIES
     for ticker, info in DEMO_COMPANIES.items():
         assert info.ticker == ticker
         assert len(info.cik) == 10 and info.cik.isdigit()

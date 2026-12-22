@@ -31,9 +31,9 @@ def render_company_dashboard(backend_url: str) -> None:
     col_sel, col_custom, col_btn = st.columns([2, 2, 1])
     with col_sel:
         selected_demo = st.selectbox(
-            "Demonstration Companies",
+            f"Supported Companies ({len(DEMO_COMPANIES)} across 8 industries)",
             options=list(DEMO_COMPANIES.keys()),
-            format_func=lambda t: f"{t} — {DEMO_COMPANIES[t].name}",
+            format_func=lambda t: f"{t} — {DEMO_COMPANIES[t].name} ({DEMO_COMPANIES[t].sector})",
         )
     with col_custom:
         custom_ticker = st.text_input("Or enter any valid ticker", placeholder="e.g., GOOGL, META, JPM").strip().upper()

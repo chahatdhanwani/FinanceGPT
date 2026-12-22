@@ -145,3 +145,14 @@ def test_multi_company_comparison_flags_currency_and_fiscal_mismatch() -> None:
     warnings_text = " ".join(out["compatibility_warnings"]).lower()
     assert "currency mismatch" in warnings_text
     assert "fiscal year-end dates differ" in warnings_text
+
+
+def test_bank_marks_unclassified_ratios_not_applicable() -> None:
+    bank = _sample_company(ticker="JPM", gp1=None, ca1=None, cl1=None)
+    bank["profile"] = {"company_name": "JPMorgan Chase & Co.", "sector": "Financial Services", "industry": "Banks - Diversified"}
+    res = calculate_company_metrics(bank)
+    assert res["is_financial_institution"] is True
+    m = res["metrics_by_period"]["2025-12-31"]
+    assert m["current_ratio"]["status"] == "not_applicable"
+    assert m["gross_profit_margin"]["status"] == "not_applicable"
+    assert m["debt_to_equity"]["status"] == "warning"  # carries bank leverage limitation note

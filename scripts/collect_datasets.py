@@ -30,6 +30,7 @@ import socket
 import sys
 import textwrap
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -547,22 +548,32 @@ def _extract_yfinance_news_items(ticker: str) -> List[Dict[str, str]]:
     return items
 
 
-def _extract_google_news_rss(company: CompanyInfo, max_items: int = 8) -> List[Dict[str, str]]:
-    """Fallback public RSS discovery via Google News RSS feed."""
-    query = f"{company.name} {company.ticker} stock earnings"
-    rss_url = f"https://news.google.com/rss/search?q={httpx.QueryParams({'q': query})['q']}&hl=en-US&gl=US&ceid=US:en"
+def _extract_google_news_rss(company: CompanyInfo, max_items: int = 25) -> List[Dict[str, str]]:
+    """Public RSS discovery via Google News RSS feed across focused financial queries."""
+    queries = [
+        f"{company.name} {company.ticker} stock earnings",
+        f"{company.name} {company.ticker} revenue financial",
+        f"{company.ticker} company news {company.sector}",
+    ]
     items: List[Dict[str, str]] = []
-    try:
-        feed = feedparser.parse(rss_url)
-        for entry in feed.entries[:max_items]:
-            title = getattr(entry, "title", "").strip()
-            link = getattr(entry, "link", "").strip()
-            pub = getattr(entry, "published", "").strip()
-            source = ""
-            if hasattr(entry, "source") and isinstance(entry.source, dict):
-                source = entry.source.get("title", "")
-            summary = BeautifulSoup(getattr(entry, "summary", ""), "html.parser").get_text(" ", strip=True)
-            if title and link:
+    seen = set()
+    for query in queries:
+        if len(items) >= max_items:
+            break
+        rss_url = f"https://news.google.com/rss/search?q={httpx.QueryParams({'q': query})['q']}&hl=en-US&gl=US&ceid=US:en"
+        try:
+            feed = feedparser.parse(rss_url)
+            for entry in feed.entries:
+                title = getattr(entry, "title", "").strip()
+                link = getattr(entry, "link", "").strip()
+                if not title or not link or link in seen:
+                    continue
+                seen.add(link)
+                pub = getattr(entry, "published", "").strip()
+                source = ""
+                if hasattr(entry, "source") and isinstance(entry.source, dict):
+                    source = entry.source.get("title", "")
+                summary = BeautifulSoup(getattr(entry, "summary", ""), "html.parser").get_text(" ", strip=True)
                 items.append(
                     {
                         "title": title,
@@ -573,8 +584,10 @@ def _extract_google_news_rss(company: CompanyInfo, max_items: int = 8) -> List[D
                         "discovery_channel": "google_news_rss",
                     }
                 )
-    except Exception as exc:
-        logger.warning("RSS fallback failed for %s: %s", company.ticker, exc)
+                if len(items) >= max_items:
+                    break
+        except Exception as exc:
+            logger.warning("RSS fallback failed for %s (%s): %s", company.ticker, query, exc)
     return items
 
 
@@ -608,79 +621,103 @@ def _fetch_public_article_text(client: httpx.Client, url: str) -> Tuple[str, str
 
 def collect_news_articles(
     entries_by_id: Dict[str, Dict[str, Any]],
-    articles_per_company: int = 5,
+    articles_per_company: int = 20,
 ) -> Dict[str, Any]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) FinSight/1.0",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
-    summary: Dict[str, Any] = {"total": 0, "full_text": 0, "metadata_only": 0, "per_company": {}}
+    summary: Dict[str, Any] = {"total": 0, "unique_urls": 0, "full_text": 0, "metadata_only": 0, "per_company": {}}
 
-    with httpx.Client(headers=headers, timeout=15.0, follow_redirects=True) as client:
+    # Global deduplication across all 25 companies (also preserves existing unique articles)
+    global_seen_urls: set[str] = set()
+    global_seen_titles: set[str] = set()
+
+    with httpx.Client(headers=headers, timeout=8.0, follow_redirects=True) as client:
         for ticker, company in DEMO_COMPANIES.items():
-            logger.info("Collecting public financial news for %s...", ticker)
-            candidates = _extract_yfinance_news_items(ticker)
-            if len(candidates) < articles_per_company:
-                candidates.extend(_extract_google_news_rss(company, max_items=8))
+            out_path = settings.news_articles_dir / f"{ticker}.json"
+            existing_articles: List[Dict[str, Any]] = []
+            if out_path.exists():
+                try:
+                    existing_articles = json.loads(out_path.read_text(encoding="utf-8"))
+                except Exception:
+                    existing_articles = []
 
-            seen_urls = set()
-            seen_titles = set()
             collected: List[Dict[str, Any]] = []
+            for art in existing_articles:
+                norm_u = (art.get("source_url") or "").split("?")[0].rstrip("/")
+                norm_t = (art.get("title") or "").lower().strip()
+                if norm_u and norm_u not in global_seen_urls and norm_t not in global_seen_titles:
+                    global_seen_urls.add(norm_u)
+                    global_seen_titles.add(norm_t)
+                    collected.append(art)
+                    if len(collected) >= articles_per_company:
+                        break
 
-            for cand in candidates:
-                if len(collected) >= articles_per_company:
-                    break
-                norm_url = cand["url"].split("?")[0].rstrip("/")
-                norm_title = cand["title"].lower()
-                if norm_url in seen_urls or norm_title in seen_titles:
-                    continue
-                seen_urls.add(norm_url)
-                seen_titles.add(norm_title)
+            if len(collected) < articles_per_company:
+                logger.info("Collecting public financial news for %s (have %d, target %d)...", ticker, len(collected), articles_per_company)
+                candidates = _extract_yfinance_news_items(ticker)
+                candidates.extend(_extract_google_news_rss(company, max_items=30))
 
-                time.sleep(0.2)
-                full_text, content_status = _fetch_public_article_text(client, cand["url"])
-                if content_status == "full_text":
+                to_fetch: List[Dict[str, str]] = []
+                for cand in candidates:
+                    if len(collected) + len(to_fetch) >= articles_per_company:
+                        break
+                    norm_url = cand["url"].split("?")[0].rstrip("/")
+                    norm_title = cand["title"].lower().strip()
+                    if norm_url in global_seen_urls or norm_title in global_seen_titles:
+                        continue
+                    global_seen_urls.add(norm_url)
+                    global_seen_titles.add(norm_title)
+                    to_fetch.append(cand)
+
+                def _fetch_one(cand_item: Dict[str, str]) -> Dict[str, Any]:
+                    ft, c_status = _fetch_public_article_text(client, cand_item["url"])
+                    art_id = f"news:{ticker}:{hashlib.sha1(cand_item['url'].encode('utf-8')).hexdigest()[:10]}"
+                    return {
+                        "id": art_id,
+                        "ticker": ticker,
+                        "company_name": company.name,
+                        "title": cand_item["title"],
+                        "source_name": cand_item["source_name"],
+                        "source_url": cand_item["url"],
+                        "published_at": cand_item["published_at"] or "unknown",
+                        "rss_summary": cand_item["rss_summary"],
+                        "article_text": ft,
+                        "content_status": c_status,
+                        "discovery_channel": cand_item["discovery_channel"],
+                        "data_origin": "live",
+                        "retrieved_at": _utc_now_iso(),
+                    }
+
+                if to_fetch:
+                    with ThreadPoolExecutor(max_workers=4) as pool:
+                        fetched_records = list(pool.map(_fetch_one, to_fetch))
+                    collected.extend(fetched_records)
+
+            for record in collected:
+                if record.get("content_status") == "full_text":
                     summary["full_text"] += 1
                 else:
                     summary["metadata_only"] += 1
-
-                article_id = f"news:{ticker}:{hashlib.sha1(cand['url'].encode('utf-8')).hexdigest()[:10]}"
-                record = {
-                    "id": article_id,
-                    "ticker": ticker,
-                    "company_name": company.name,
-                    "title": cand["title"],
-                    "source_name": cand["source_name"],
-                    "source_url": cand["url"],
-                    "published_at": cand["published_at"] or "unknown",
-                    "rss_summary": cand["rss_summary"],
-                    "article_text": full_text,
-                    "content_status": content_status,
-                    "discovery_channel": cand["discovery_channel"],
-                    "data_origin": "live",
-                    "retrieved_at": _utc_now_iso(),
-                }
-                collected.append(record)
-
                 _upsert_entry(
                     entries_by_id,
                     {
-                        "id": article_id,
+                        "id": record["id"],
                         "company_name": company.name,
                         "ticker": ticker,
                         "title": record["title"],
                         "source_url": record["source_url"],
                         "reporting_period_or_date": record["published_at"],
                         "doc_type": "news_article",
-                        "local_path": f"data/news_articles/{ticker}.json#{article_id}",
-                        "ingestion_status": content_status,
+                        "local_path": f"data/news_articles/{ticker}.json#{record['id']}",
+                        "ingestion_status": record["content_status"],
                         "data_origin": "live",
                         "source_name": record["source_name"],
-                        "notes": f"Discovered via {record['discovery_channel']}; text chars: {len(full_text)}",
+                        "notes": f"Discovered via {record['discovery_channel']}; text chars: {len(record.get('article_text', ''))}",
                     },
                 )
 
-            out_path = settings.news_articles_dir / f"{ticker}.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
             with out_path.open("w", encoding="utf-8") as fh:
                 json.dump(collected, fh, indent=2, ensure_ascii=False)
@@ -688,9 +725,10 @@ def collect_news_articles(
             summary["total"] += len(collected)
             summary["per_company"][ticker] = {
                 "count": len(collected),
-                "full_text": sum(1 for a in collected if a["content_status"] == "full_text"),
-                "metadata_or_paywall": sum(1 for a in collected if a["content_status"] != "full_text"),
+                "full_text": sum(1 for a in collected if a.get("content_status") == "full_text"),
+                "metadata_or_paywall": sum(1 for a in collected if a.get("content_status") != "full_text"),
             }
+    summary["unique_urls"] = len(global_seen_urls)
     return summary
 
 
@@ -715,9 +753,9 @@ def main() -> None:
     if args.only in ("all", "yfinance"):
         report["yfinance"] = collect_yfinance_snapshots(store, entries_by_id)
     if args.only in ("all", "filings"):
-        report["filings"] = collect_sec_10k_filings(entries_by_id, filings_per_company=2)
+        report["filings"] = collect_sec_10k_filings(entries_by_id, filings_per_company=3)
     if args.only in ("all", "news"):
-        report["news"] = collect_news_articles(entries_by_id, articles_per_company=5)
+        report["news"] = collect_news_articles(entries_by_id, articles_per_company=20)
 
     manifest["schema_version"] = "1.0"
     manifest["entries"] = sorted(entries_by_id.values(), key=lambda x: (x.get("doc_type", ""), x.get("ticker", ""), x.get("id", "")))

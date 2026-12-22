@@ -25,14 +25,43 @@ class CompanyInfo:
     ticker: str
     name: str
     cik: str  # 10-digit zero-padded SEC EDGAR Central Index Key
+    sector: str = "Technology"
 
 
 DEMO_COMPANIES: Dict[str, CompanyInfo] = {
-    "AAPL": CompanyInfo(ticker="AAPL", name="Apple Inc.", cik="0000320193"),
-    "MSFT": CompanyInfo(ticker="MSFT", name="Microsoft Corporation", cik="0000789019"),
-    "NVDA": CompanyInfo(ticker="NVDA", name="NVIDIA Corporation", cik="0001045810"),
-    "AMZN": CompanyInfo(ticker="AMZN", name="Amazon.com, Inc.", cik="0001018724"),
-    "TSLA": CompanyInfo(ticker="TSLA", name="Tesla, Inc.", cik="0001318605"),
+    # Technology
+    "AAPL": CompanyInfo(ticker="AAPL", name="Apple Inc.", cik="0000320193", sector="Technology"),
+    "MSFT": CompanyInfo(ticker="MSFT", name="Microsoft Corporation", cik="0000789019", sector="Technology"),
+    "NVDA": CompanyInfo(ticker="NVDA", name="NVIDIA Corporation", cik="0001045810", sector="Technology"),
+    "GOOGL": CompanyInfo(ticker="GOOGL", name="Alphabet Inc.", cik="0001652044", sector="Technology"),
+    "META": CompanyInfo(ticker="META", name="Meta Platforms, Inc.", cik="0001326801", sector="Technology"),
+    # Financial Services
+    "JPM": CompanyInfo(ticker="JPM", name="JPMorgan Chase & Co.", cik="0000019617", sector="Financial Services"),
+    "BAC": CompanyInfo(ticker="BAC", name="Bank of America Corporation", cik="0000070858", sector="Financial Services"),
+    "GS": CompanyInfo(ticker="GS", name="The Goldman Sachs Group, Inc.", cik="0000886982", sector="Financial Services"),
+    "V": CompanyInfo(ticker="V", name="Visa Inc.", cik="0001403161", sector="Financial Services"),
+    # Healthcare
+    "JNJ": CompanyInfo(ticker="JNJ", name="Johnson & Johnson", cik="0000200406", sector="Healthcare"),
+    "UNH": CompanyInfo(ticker="UNH", name="UnitedHealth Group Incorporated", cik="0000731766", sector="Healthcare"),
+    "PFE": CompanyInfo(ticker="PFE", name="Pfizer Inc.", cik="0000078003", sector="Healthcare"),
+    # Energy
+    "XOM": CompanyInfo(ticker="XOM", name="Exxon Mobil Corporation", cik="0000034088", sector="Energy"),
+    "CVX": CompanyInfo(ticker="CVX", name="Chevron Corporation", cik="0000093410", sector="Energy"),
+    "COP": CompanyInfo(ticker="COP", name="ConocoPhillips", cik="0001163165", sector="Energy"),
+    # Automotive
+    "TSLA": CompanyInfo(ticker="TSLA", name="Tesla, Inc.", cik="0001318605", sector="Automotive"),
+    "F": CompanyInfo(ticker="F", name="Ford Motor Company", cik="0000037996", sector="Automotive"),
+    # Retail & E-Commerce
+    "AMZN": CompanyInfo(ticker="AMZN", name="Amazon.com, Inc.", cik="0001018724", sector="Retail"),
+    "WMT": CompanyInfo(ticker="WMT", name="Walmart Inc.", cik="0000104169", sector="Retail"),
+    "COST": CompanyInfo(ticker="COST", name="Costco Wholesale Corporation", cik="0000909832", sector="Retail"),
+    # Consumer Goods
+    "PG": CompanyInfo(ticker="PG", name="The Procter & Gamble Company", cik="0000080424", sector="Consumer Goods"),
+    "KO": CompanyInfo(ticker="KO", name="The Coca-Cola Company", cik="0000021344", sector="Consumer Goods"),
+    # Industrials
+    "CAT": CompanyInfo(ticker="CAT", name="Caterpillar Inc.", cik="0000018230", sector="Industrials"),
+    "BA": CompanyInfo(ticker="BA", name="The Boeing Company", cik="0000012927", sector="Industrials"),
+    "GE": CompanyInfo(ticker="GE", name="GE Aerospace", cik="0000040545", sector="Industrials"),
 }
 
 

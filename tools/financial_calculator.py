@@ -187,6 +187,13 @@ def calculate_company_metrics(
         thresholds.update(risk_thresholds)
 
     currency = company_data.get("currency", "USD")
+    profile = company_data.get("profile", {}) or {}
+    sector_str = (profile.get("sector") or "").lower()
+    industry_str = (profile.get("industry") or "").lower()
+    is_financial_institution = any(
+        kw in sector_str or kw in industry_str
+        for kw in ("financial", "bank", "insurance", "capital markets", "credit services")
+    )
     statements: Dict[str, Dict[str, Optional[float]]] = company_data.get("statements_by_period", {})
     periods = sorted(statements.keys(), reverse=True)
 
@@ -256,9 +263,23 @@ def calculate_company_metrics(
             )
 
         # 2. Gross profit margin
-        period_metrics["gross_profit_margin"] = _safe_ratio(
-            "gross_profit_margin", gp, rev, "Gross Profit / Revenue", "gross_profit", "revenue", period, currency, "pct"
-        )
+        if is_financial_institution and not _is_num(gp):
+            period_metrics["gross_profit_margin"] = _metric_result(
+                name="gross_profit_margin",
+                value=None,
+                formula="Gross Profit / Revenue",
+                inputs_used={"gross_profit": gp, "revenue": rev},
+                period=period,
+                currency=currency,
+                unit="pct",
+                status="not_applicable",
+                limitations=["Not applicable to banks/financial institutions without a traditional Cost of Goods Sold structure."],
+                display_format="pct",
+            )
+        else:
+            period_metrics["gross_profit_margin"] = _safe_ratio(
+                "gross_profit_margin", gp, rev, "Gross Profit / Revenue", "gross_profit", "revenue", period, currency, "pct"
+            )
         # 3. Operating profit margin
         period_metrics["operating_profit_margin"] = _safe_ratio(
             "operating_profit_margin", op_inc, rev, "Operating Income / Revenue", "operating_income", "revenue", period, currency, "pct"
@@ -268,13 +289,33 @@ def calculate_company_metrics(
             "net_profit_margin", net_inc, rev, "Net Income / Revenue", "net_income", "revenue", period, currency, "pct"
         )
         # 5. Debt-to-equity ratio
+        de_lims = (
+            ["Bank/financial institution balance sheets include funding liabilities; interpret D/E alongside regulatory capital ratios."]
+            if is_financial_institution
+            else None
+        )
         period_metrics["debt_to_equity"] = _safe_ratio(
-            "debt_to_equity", tot_debt, equity, "Total Debt / Shareholder Equity", "total_debt", "shareholder_equity", period, currency, "ratio"
+            "debt_to_equity", tot_debt, equity, "Total Debt / Shareholder Equity", "total_debt", "shareholder_equity", period, currency, "ratio",
+            extra_limitations=de_lims,
         )
         # 6. Current ratio
-        period_metrics["current_ratio"] = _safe_ratio(
-            "current_ratio", curr_assets, curr_liab, "Current Assets / Current Liabilities", "current_assets", "current_liabilities", period, currency, "ratio"
-        )
+        if is_financial_institution and not (_is_num(curr_assets) and _is_num(curr_liab)):
+            period_metrics["current_ratio"] = _metric_result(
+                name="current_ratio",
+                value=None,
+                formula="Current Assets / Current Liabilities",
+                inputs_used={"current_assets": curr_assets, "current_liabilities": curr_liab},
+                period=period,
+                currency=currency,
+                unit="ratio",
+                status="not_applicable",
+                limitations=["Not applicable to banks/financial institutions with unclassified balance sheets (no Current Assets/Liabilities split)."],
+                display_format="ratio",
+            )
+        else:
+            period_metrics["current_ratio"] = _safe_ratio(
+                "current_ratio", curr_assets, curr_liab, "Current Assets / Current Liabilities", "current_assets", "current_liabilities", period, currency, "ratio"
+            )
         # 7. Return on equity
         period_metrics["return_on_equity"] = _safe_ratio(
             "return_on_equity",
@@ -408,6 +449,9 @@ def calculate_company_metrics(
     return {
         "ticker": ticker,
         "company_name": company_data.get("profile", {}).get("company_name", ticker),
+        "sector": profile.get("sector"),
+        "industry": profile.get("industry"),
+        "is_financial_institution": is_financial_institution,
         "valid": True,
         "currency": currency,
         "reporting_periods": periods,
