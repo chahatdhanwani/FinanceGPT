@@ -148,14 +148,19 @@ Open `http://localhost:8501` in your browser.
    - **Verification Alignment Rate:** **`96.88%` (`31/32`)** (`Q02` raw debt retrieval conservatively triggered a calculation check)
    - **Average Latency / Cost:** **`295.2 ms`** | **`$0.00`**
 
-2. **Live End-to-End Gemini Suite (`scripts/run_live_suite.py`, 6 real queries on `gemini-3.5-flash-lite`):**
-   - *Setup:* Real Gemini LLM tool selection + synthesis, live `yfinance`, local FAISS RAG, local news corpus, and both pre- and post-synthesis verification across financial calculations (`L1`), 10-K document retrieval (`L2`), news research (`L3`), AAPL vs MSFT comparison (`L4`), and a 2-turn conversational follow-up (`L5a` → `L5b`).
-   - **Tool Selection Accuracy:** **`100.0%` (`6/6`)**
-   - **Pre-Synthesis Verification Pass Rate:** **`100.0%` (`6/6`)**
-   - **Post-Synthesis Citation Audit Pass Rate:** **`83.33%` (`5/6`)** *(legitimately flagged a truncated Yahoo Finance URL slug in `L3`)*
-   - **Post-Synthesis Numerical Audit Pass Rate:** **`50.0%` (`3/6`)** *(`L1`, `L5a`, `L5b` passed 100%; `L2` flagged day-of-month `26`/`27`, `L3` flagged a URL numeric ID, and `L4` flagged `9.04`)*
-   - **Average Latency / Tokens / Cost:** **`15,216.7 ms`** | **`61,790` input / `11,171` output tokens** | **`$0.00`** (free tier)
-   - *Note on `gemini-3.8-flash`:* While `verify_gemini_model()` confirmed `gemini-3.8-flash` is listed on the account, live `generate_content` calls during testing hit transient `503 UNAVAILABLE` high-demand errors, whereas `gemini-3.5-flash-lite` (with bounded exponential backoff on `503`/`504`/`429`) executed all 6 live queries reliably.
+2. **Live End-to-End Gemini Suites (`gemini-3.5-flash-lite`, Before vs. After Audit & Prompt Refinements):**
+   - *Before (`scripts/run_live_suite.py`, 6 real queries):*
+     - **Tool Selection Accuracy:** `100.0%` (`6/6`) | **Pre-Synthesis Verification Pass:** `100.0%` (`6/6`)
+     - **Post-Synthesis Citations Verified:** `83.33%` (`5/6`) *(caught truncated Yahoo URL slug)*
+     - **Post-Synthesis Numbers Verified:** `50.0%` (`3/6`) *(flagged ISO date fragments in PDF filenames, day-of-month `21`/`26`/`27`, and `9.04`)*
+     - **Avg Latency / Cost:** `15,216.7 ms` | `\$0.00` (free tier)
+   - *After (Expanded 20-query Live Run: `evaluation/evaluate.py --mode live --limit 20`, covering `Q01`–`Q20` across data retrieval, ratio calc, 10-K doc QA, news research, company comparisons, and multi-step workflows):*
+     - **Task Completion Rate:** **`100.0%` (`20/20`)**
+     - **Tool Selection Accuracy:** **`100.0%` (`20/20`)**
+     - **Pre-Synthesis Verification Alignment:** **`100.0%` (`20/20`)**
+     - **Post-Synthesis Citations Verified:** **`100.0%` (`20/20`)** *(up from `83.33%`)*
+     - **Post-Synthesis Numbers Verified:** **`65.0%` (`13/20`)** *(up from `50.0%`; remaining flags on `Q03`, `Q06`, `Q07`, `Q08`, `Q18`, `Q19`, `Q20` are logged in `evaluation/results/eval_live_20261222_164530.json` and surfaced via automated verification notices)*
+     - **Avg Latency / Tokens / Cost:** **`31,597.4 ms`** *(includes bounded 503 retry backoffs)* | **`212,955` in / `32,565` out** | **`\$0.00`** (free tier; paid-tier reference estimate `\$0.0515`)
 
 3. **Live Browser E2E Test (`http://localhost:8501`):**
    - Tested Research Chat (`Compare Apple and Microsoft...`), verified `Verification: PASSED | Retries: 0 | Duration: 12338 ms`, interactive Plotly comparison chart, populated `Agent Execution Trace` (`9,937` in / `2,253` out tokens), `Source Citations`, and `finsight_report.md` / PDF export.

@@ -278,14 +278,24 @@ def build_finsight_graph(
         post_audit = audit_final_response(final_text, state)
         ver_status = dict(ver_status)
         ver_status["post_synthesis_audit"] = post_audit
+        notice_lines: List[str] = []
         if not post_audit["citations_verified"]:
+            ver_status["passed"] = False
             ver_status.setdefault("unresolved_flags", []).append(
                 f"Post-synthesis citation audit flagged unmatched URL(s): {post_audit['unmatched_urls']}"
+            )
+            notice_lines.append(
+                f"- **Citation Notice:** The following URL(s) did not match verified `source_references`: {', '.join(post_audit['unmatched_urls'])}"
             )
         if not post_audit["numbers_verified"]:
             ver_status.setdefault("unresolved_flags", []).append(
                 f"Post-synthesis numerical audit flagged unverified figure(s): {post_audit['unmatched_numbers']}"
             )
+            notice_lines.append(
+                f"- **Numerical Verification Notice:** The following figure(s) could not be matched directly to verified tool outputs (may reflect unverified rounding/deltas): {', '.join(post_audit['unmatched_numbers'])}"
+            )
+        if notice_lines:
+            final_text = final_text.rstrip() + "\n\n---\n**Automated Post-Synthesis Verification Notices:**\n" + "\n".join(notice_lines)
 
         tok = extract_token_usage(response)
         prev_usage = dict(state.get("token_usage", {}) or {})

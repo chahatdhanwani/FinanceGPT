@@ -59,7 +59,7 @@ def test_sqlite_cache_sessions_and_trace(tmp_path: Path) -> None:
         input_tokens=100,
         output_tokens=50,
         estimated_cost_usd=0.0,
-        model_name="gemini-3.8-flash",
+        model_name="gemini-3.5-flash-lite",
     )
     assert isinstance(trace_id, str) and len(trace_id) > 10
 

@@ -102,7 +102,10 @@ def test_verification_preserves_compatibility_warnings() -> None:
 
 def test_post_synthesis_audit_catches_ungrounded_numbers_and_urls() -> None:
     st = _base_valid_state()
-    good_text = "Gross margin was 50.0% and current ratio was 2.00x (https://example.com)."
+    good_text = (
+        "Gross margin was 50.0% and current ratio was 2.00x on December 21, 2026 "
+        "(`https://example.com`, [AAPL_10-K_2026-09-26.pdf])."
+    )
     good_audit = audit_final_response(good_text, st)
     assert good_audit["citations_verified"] is True
     assert good_audit["numbers_verified"] is True

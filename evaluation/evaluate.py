@@ -147,20 +147,45 @@ def evaluate(mode: str = "offline", limit: int | None = None) -> Dict[str, Any]:
 
     for item in queries:
         t0 = time.perf_counter()
-        if mode == "offline":
-            eval_llm = OfflineEvalLLM(item)
-            with patch("agents.orchestrator.run_financial_data_tool", side_effect=_mock_fin_data_for_eval):
+        try:
+            if mode == "offline":
+                eval_llm = OfflineEvalLLM(item)
+                with patch("agents.orchestrator.run_financial_data_tool", side_effect=_mock_fin_data_for_eval):
+                    state = run_finsight_query(
+                        user_query=item["query"],
+                        prior_tickers=item.get("prior_tickers", []),
+                        llm_factory=lambda llm=eval_llm: llm,
+                    )
+            else:
                 state = run_finsight_query(
                     user_query=item["query"],
                     prior_tickers=item.get("prior_tickers", []),
-                    llm_factory=lambda llm=eval_llm: llm,
                 )
-        else:
-            state = run_finsight_query(
-                user_query=item["query"],
-                prior_tickers=item.get("prior_tickers", []),
+                time.sleep(2.5)  # Respect free-tier RPM limits
+        except Exception as exc:
+            dur_ms = round((time.perf_counter() - t0) * 1000, 1)
+            latencies.append(dur_ms)
+            results.append(
+                {
+                    "id": item["id"],
+                    "category": item["category"],
+                    "passed": False,
+                    "error": str(exc)[:300],
+                    "tool_match": False,
+                    "invoked_tools": [],
+                    "expected_tools": list(item.get("expected_tools", [])),
+                    "verification_passed": False,
+                    "verification_expected": item.get("requires_verification_pass"),
+                    "verification_match": False,
+                    "citations_ok": False,
+                    "rag_ok": False,
+                    "post_synthesis_audit": {},
+                    "latency_ms": dur_ms,
+                    "tokens": {},
+                }
             )
-            time.sleep(1.5)  # Respect free-tier RPM limits
+            print(f"[{item['id']}] ERROR: {str(exc)[:140]}")
+            continue
 
         dur_ms = round((time.perf_counter() - t0) * 1000, 1)
         latencies.append(dur_ms)
@@ -188,6 +213,13 @@ def evaluate(mode: str = "offline", limit: int | None = None) -> Dict[str, Any]:
         total_cost += float(tok.get("estimated_cost_usd", 0.0))
 
         passed_case = tool_match and citations_ok and rag_ok and bool(state.get("final_response"))
+        post_audit = ver.get("post_synthesis_audit") or {}
+        if mode == "live":
+            print(
+                f"[{item['id']}] tool_match={tool_match} ver={ver.get('passed')} "
+                f"cit_ok={post_audit.get('citations_verified')} num_ok={post_audit.get('numbers_verified')} "
+                f"unmatched={post_audit.get('unmatched_numbers')} dur={dur_ms}ms"
+            )
         results.append(
             {
                 "id": item["id"],
@@ -201,6 +233,7 @@ def evaluate(mode: str = "offline", limit: int | None = None) -> Dict[str, Any]:
                 "verification_match": ver_match,
                 "citations_ok": citations_ok,
                 "rag_ok": rag_ok,
+                "post_synthesis_audit": post_audit,
                 "latency_ms": dur_ms,
                 "tokens": tok,
             }
@@ -215,6 +248,12 @@ def evaluate(mode: str = "offline", limit: int | None = None) -> Dict[str, Any]:
         "tool_selection_accuracy": round(sum(1 for r in results if r["tool_match"]) / max(1, n), 4),
         "verification_alignment_rate": round(sum(1 for r in results if r["verification_match"]) / max(1, n), 4),
         "citation_correctness_rate": round(sum(1 for r in results if r["citations_ok"]) / max(1, n), 4),
+        "post_synthesis_citations_verified_rate": round(
+            sum(1 for r in results if (r.get("post_synthesis_audit") or {}).get("citations_verified")) / max(1, n), 4
+        ),
+        "post_synthesis_numbers_verified_rate": round(
+            sum(1 for r in results if (r.get("post_synthesis_audit") or {}).get("numbers_verified")) / max(1, n), 4
+        ),
         "avg_latency_ms": round(sum(latencies) / max(1, n), 1),
         "total_input_tokens": total_in_tok,
         "total_output_tokens": total_out_tok,

@@ -203,16 +203,23 @@ def audit_final_response(response_text: str, state: Dict[str, Any]) -> Dict[str,
     refs = state.get("source_references") or []
     allowed_urls = {str(r.get("source_url", "")).rstrip("/") for r in refs if r.get("source_url")}
 
-    cited_urls = [u.rstrip(").,;:]") for u in re.findall(r"https?://[^\s<>\]\)]+", text)]
+    cited_urls = [u.rstrip(").,;:]`'\"") for u in re.findall(r"https?://[^\s<>\]\)`'\"]+", text)]
     unmatched_urls = [u for u in cited_urls if u.rstrip("/") not in allowed_urls]
 
-    # Strip URLs, markdown link targets, and dates before auditing financial numbers
-    text_no_urls = re.sub(r"https?://[^\s<>\]\)]+", " ", text)
-    text_no_dates = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text_no_urls)
+    # Strip URLs, PDF filenames (e.g. AAPL_10-K_2026-09-26.pdf), ISO dates, and Month-Day dates
+    cleaned_text = re.sub(r"https?://[^\s<>\]\)`'\"]+", " ", text)
+    cleaned_text = re.sub(r"\b[A-Za-z0-9_.-]+\.pdf\b", " ", cleaned_text, flags=re.IGNORECASE)
+    cleaned_text = re.sub(r"(?<![0-9])\d{4}-\d{2}-\d{2}(?![0-9])", " ", cleaned_text)
+    cleaned_text = re.sub(
+        r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{4})?\b",
+        " ",
+        cleaned_text,
+        flags=re.IGNORECASE,
+    )
 
     verified_nums = _collect_verified_numbers(state)
     # Extract numbers with decimal points, %, or >= 15 (skipping years 1990-2035 and small list ordinals)
-    raw_matches = re.findall(r"(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)(?=%|\s*[BMKTbmkt]\b|x\b|\b)", text_no_dates)
+    raw_matches = re.findall(r"(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)(?=%|\s*[BMKTbmkt]\b|x\b|\b)", cleaned_text)
     unmatched_numbers: List[str] = []
     for tok in raw_matches:
         try:
