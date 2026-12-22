@@ -1,0 +1,100 @@
+"""Unit tests for the mandatory verification node (`agents/verification.py`)."""
+
+from agents.verification import run_verification_node
+from config import settings
+
+
+def _base_valid_state() -> dict:
+    raw = {
+        "ticker": "TEST",
+        "valid": True,
+        "currency": "USD",
+        "profile": {"company_name": "Test Corp"},
+        "statements_by_period": {
+            "2025-12-31": {
+                "revenue": 1000.0,
+                "gross_profit": 500.0,
+                "operating_income": 200.0,
+                "net_income": 150.0,
+                "interest_expense": 10.0,
+                "total_assets": 2000.0,
+                "current_assets": 400.0,
+                "current_liabilities": 200.0,
+                "total_debt": 300.0,
+                "shareholder_equity": 1000.0,
+                "operating_cash_flow": 250.0,
+                "capital_expenditures": -50.0,
+                "debt_repayment": None,
+            }
+        },
+    }
+    return {
+        "analysis_intent": "ratio",
+        "identified_companies": ["TEST"],
+        "financial_data": {"TEST": raw},
+        "calculated_metrics": {
+            "companies": {
+                "TEST": {
+                    "valid": True,
+                    "metrics_by_period": {
+                        "2025-12-31": {
+                            "gross_profit_margin": {"value": 0.50},
+                            "current_ratio": {"value": 2.00},
+                        }
+                    },
+                }
+            },
+            "compatibility_warnings": [],
+        },
+        "document_evidence": [],
+        "news_evidence": [],
+        "source_references": [{"id": "yfinance:TEST", "title": "Test Corp", "source_url": "https://example.com"}],
+        "retry_count": 0,
+        "errors": [],
+    }
+
+
+def test_verification_passes_on_consistent_state() -> None:
+    res = run_verification_node(_base_valid_state())
+    vs = res["verification_status"]
+    assert vs["passed"] is True
+    assert vs["needs_retry"] is False
+    assert res["retry_count"] == 0
+
+
+def test_verification_catches_tampered_calculation_and_triggers_retry() -> None:
+    st = _base_valid_state()
+    st["calculated_metrics"]["companies"]["TEST"]["metrics_by_period"]["2025-12-31"]["gross_profit_margin"]["value"] = 0.99
+    res = run_verification_node(st)
+    vs = res["verification_status"]
+    assert vs["passed"] is False
+    assert vs["needs_retry"] is True
+    assert res["retry_count"] == 1
+    assert any("Calculation mismatch" in f for f in vs["unresolved_flags"])
+
+
+def test_verification_stops_retrying_at_max_retries() -> None:
+    st = _base_valid_state()
+    st["retry_count"] = settings.max_retries
+    st["calculated_metrics"] = {"companies": {}}  # missing calc
+    res = run_verification_node(st)
+    vs = res["verification_status"]
+    assert vs["passed"] is False
+    assert vs["needs_retry"] is False
+    assert res["retry_count"] == settings.max_retries
+
+
+def test_verification_flags_low_confidence_or_untraceable_docs() -> None:
+    st = _base_valid_state()
+    st["document_evidence"] = [{"chunk_id": "missing_ref", "similarity_score": 0.12}]
+    res = run_verification_node(st)
+    vs = res["verification_status"]
+    assert any("Low-confidence" in f for f in vs["unresolved_flags"])
+
+
+def test_verification_preserves_compatibility_warnings() -> None:
+    st = _base_valid_state()
+    st["calculated_metrics"]["compatibility_warnings"] = ["Fiscal year-end dates differ across companies."]
+    res = run_verification_node(st)
+    vs = res["verification_status"]
+    assert "Fiscal year-end dates differ across companies." in vs["unresolved_flags"]

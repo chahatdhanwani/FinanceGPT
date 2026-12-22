@@ -1,0 +1,174 @@
+"""Offline integration tests for LangGraph orchestration (`agents/workflow.py`)."""
+
+from typing import Any, List
+from unittest.mock import patch
+
+from langchain_core.messages import AIMessage
+
+from agents.orchestrator import extract_tickers_and_intent
+from agents.workflow import run_finsight_query
+
+
+class ScriptedFakeLLM:
+    """Deterministic scripted LLM supporting `.bind_tools()` and `.invoke()`."""
+
+    def __init__(self, responses: List[AIMessage]) -> None:
+        self._responses = list(responses)
+        self._idx = 0
+
+    def bind_tools(self, tools: Any) -> "ScriptedFakeLLM":
+        return self
+
+    def invoke(self, messages: Any) -> AIMessage:
+        if self._idx < len(self._responses):
+            msg = self._responses[self._idx]
+            self._idx += 1
+            return msg
+        return AIMessage(content="Grounded response complete.")
+
+
+def _mock_financial_data_tool(tickers, periods=3, include_price_history=True):
+    companies = {}
+    for tk in tickers:
+        companies[tk.upper()] = {
+            "ticker": tk.upper(),
+            "valid": True,
+            "currency": "USD",
+            "profile": {"company_name": f"{tk.upper()} Corp", "market_cap": 1_000_000_000},
+            "reporting_periods": ["2025-12-31", "2024-12-31"],
+            "statements_by_period": {
+                "2025-12-31": {
+                    "revenue": 1200.0,
+                    "gross_profit": 600.0,
+                    "operating_income": 300.0,
+                    "net_income": 240.0,
+                    "interest_expense": 20.0,
+                    "total_assets": 2000.0,
+                    "current_assets": 500.0,
+                    "current_liabilities": 250.0,
+                    "total_debt": 400.0,
+                    "cash_and_equivalents": 200.0,
+                    "shareholder_equity": 1000.0,
+                    "operating_cash_flow": 320.0,
+                    "capital_expenditures": -70.0,
+                    "debt_repayment": None,
+                },
+                "2024-12-31": {
+                    "revenue": 1000.0,
+                    "gross_profit": 450.0,
+                    "operating_income": 200.0,
+                    "net_income": 150.0,
+                    "interest_expense": 20.0,
+                    "total_assets": 1800.0,
+                    "current_assets": 450.0,
+                    "current_liabilities": 250.0,
+                    "total_debt": 350.0,
+                    "cash_and_equivalents": 180.0,
+                    "shareholder_equity": 900.0,
+                    "operating_cash_flow": 250.0,
+                    "capital_expenditures": -50.0,
+                    "debt_repayment": None,
+                },
+            },
+            "missing_fields": {"2025-12-31": ["debt_repayment"]},
+            "source_url": f"https://finance.yahoo.com/quote/{tk.upper()}/financials",
+        }
+    return {
+        "status": "ok",
+        "valid_tickers": [t.upper() for t in tickers],
+        "invalid_tickers": [],
+        "companies": companies,
+    }
+
+
+def test_selective_tool_calling_and_verification_pass() -> None:
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "financial_data", "args": {"tickers": ["AAPL"]}, "id": "c1"}],
+                usage_metadata={"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "financial_calculator", "args": {"tickers": ["AAPL"]}, "id": "c2"}],
+                usage_metadata={"input_tokens": 120, "output_tokens": 20, "total_tokens": 140},
+            ),
+            AIMessage(content="Done gathering metrics.", usage_metadata={"input_tokens": 80, "output_tokens": 10, "total_tokens": 90}),
+            AIMessage(content="## Executive Summary\nApple's current ratio is 2.00x.", usage_metadata={"input_tokens": 200, "output_tokens": 40, "total_tokens": 240}),
+        ]
+    )
+
+    with patch("agents.orchestrator.run_financial_data_tool", side_effect=_mock_financial_data_tool):
+        result = run_finsight_query(
+            user_query="What is Apple's current ratio and gross margin?",
+            llm_factory=lambda: fake_llm,
+        )
+
+    invoked = [t["tool"] for t in result["tool_calls_log"]]
+    assert invoked == ["financial_data", "financial_calculator"]
+    assert result["verification_status"]["passed"] is True
+    assert result["retry_count"] == 0
+    assert result["token_usage"]["input_tokens"] == 500
+    assert "Executive Summary" in result["final_response"]
+
+
+def test_verification_retry_loop_recovers_missing_calculator() -> None:
+    # LLM initially forgets to call financial_calculator -> verification triggers retry -> LLM calls it
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "financial_data", "args": {"tickers": ["MSFT"]}, "id": "c1"}],
+            ),
+            AIMessage(content="I fetched Microsoft data."),
+            # Triggered after verification retry guidance:
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "financial_calculator", "args": {"tickers": ["MSFT"]}, "id": "c2"}],
+            ),
+            AIMessage(content="Calculations done."),
+            AIMessage(content="## Executive Summary\nMicrosoft metrics verified."),
+        ]
+    )
+
+    with patch("agents.orchestrator.run_financial_data_tool", side_effect=_mock_financial_data_tool):
+        result = run_finsight_query(
+            user_query="Calculate Microsoft's debt-to-equity ratio.",
+            llm_factory=lambda: fake_llm,
+        )
+
+    assert result["retry_count"] == 1
+    assert result["verification_status"]["passed"] is True
+    assert [t["tool"] for t in result["tool_calls_log"]] == ["financial_data", "financial_calculator"]
+
+
+def test_out_of_scope_query_skips_tools() -> None:
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(content="Out of scope."),
+            AIMessage(content="FinSight is focused on financial research and cannot answer cooking recipes."),
+        ]
+    )
+    result = run_finsight_query(
+        user_query="Give me a pasta recipe",
+        llm_factory=lambda: fake_llm,
+    )
+    assert result["analysis_intent"] == "out_of_scope"
+    assert result["tool_calls_log"] == []
+
+
+def test_conversational_followup_ticker_carryover() -> None:
+    tickers, intent = extract_tickers_and_intent(
+        "How has its debt changed over the past three years?",
+        prior_tickers=["MSFT"],
+    )
+    assert tickers == ["MSFT"]
+    assert intent == "risk"
+
+    tickers2, intent2 = extract_tickers_and_intent(
+        "Compare that with Apple",
+        prior_tickers=["MSFT"],
+    )
+    assert set(tickers2) == {"AAPL", "MSFT"}
+    assert intent2 == "comparison"

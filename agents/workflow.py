@@ -1,0 +1,365 @@
+"""Stateful LangGraph workflow for FinSight.
+
+Graph topology:
+    parse_context -> agent_reason <-> execute_tools -> verify -> (agent_reason | generate_response) -> END
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from typing import Any, Callable, Dict, List, Optional
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
+
+from agents.orchestrator import (
+    build_agent_tools,
+    estimate_cost_usd,
+    extract_token_usage,
+    extract_tickers_and_intent,
+    get_gemini_llm,
+)
+from agents.prompts import ORCHESTRATOR_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT
+from agents.state import FinSightState
+from agents.verification import run_verification_node
+from config import settings
+
+logger = logging.getLogger("finsight.agents.workflow")
+
+
+def _message_text(msg: Any) -> str:
+    content = getattr(msg, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and "text" in item:
+                parts.append(str(item["text"]))
+            else:
+                parts.append(str(item))
+        return "\n".join(parts)
+    return str(content)
+
+
+def build_finsight_graph(
+    shared_ctx: Dict[str, Any],
+    llm_factory: Optional[Callable[[], Any]] = None,
+):
+    """Build and compile the FinSight LangGraph StateGraph."""
+    tools = build_agent_tools(shared_ctx)
+    tools_by_name = {t.name: t for t in tools}
+
+    def _get_llm():
+        if llm_factory is not None:
+            return llm_factory()
+        return get_gemini_llm()
+
+    def parse_context_node(state: FinSightState) -> Dict[str, Any]:
+        query = state.get("user_query", "")
+        history = state.get("conversation_history", []) or []
+        prior_tickers = state.get("identified_companies", []) or []
+        tickers, intent = extract_tickers_and_intent(query, prior_tickers=prior_tickers)
+
+        msgs: List[Any] = [SystemMessage(content=ORCHESTRATOR_SYSTEM_PROMPT)]
+        # Bounded conversational window (last 6 messages)
+        for turn in history[-6:]:
+            role = turn.get("role", "user")
+            content = (turn.get("content") or "")[:1200]
+            if role == "user":
+                msgs.append(HumanMessage(content=content))
+            elif role == "assistant":
+                msgs.append(AIMessage(content=content))
+
+        context_hint = ""
+        if tickers:
+            context_hint = f"\n[Detected tickers from query/session context: {', '.join(tickers)} | Intent: {intent}]"
+        msgs.append(HumanMessage(content=f"{query}{context_hint}"))
+
+        return {
+            "identified_companies": tickers,
+            "analysis_intent": intent,
+            "messages": msgs,
+            "iteration_count": 0,
+            "retry_count": 0,
+            "tool_calls_log": [],
+            "errors": [],
+            "token_usage": {"input_tokens": 0, "output_tokens": 0, "estimated_cost_usd": 0.0, "model": settings.gemini_model},
+        }
+
+    def agent_reason_node(state: FinSightState) -> Dict[str, Any]:
+        iteration = int(state.get("iteration_count", 0))
+        if iteration >= settings.max_agent_iterations:
+            return {
+                "messages": [AIMessage(content="Reached maximum agent iteration limit; proceeding to verification.")],
+                "errors": list(state.get("errors", [])) + [f"Stopped tool loop at MAX_AGENT_ITERATIONS={settings.max_agent_iterations}."],
+            }
+
+        llm = _get_llm()
+        llm_with_tools = llm.bind_tools(tools)
+        response = llm_with_tools.invoke(state["messages"])
+
+        tok = extract_token_usage(response)
+        prev_usage = dict(state.get("token_usage", {}) or {})
+        in_total = int(prev_usage.get("input_tokens", 0)) + tok["input_tokens"]
+        out_total = int(prev_usage.get("output_tokens", 0)) + tok["output_tokens"]
+
+        return {
+            "messages": [response],
+            "iteration_count": iteration + 1,
+            "token_usage": {
+                "input_tokens": in_total,
+                "output_tokens": out_total,
+                "estimated_cost_usd": estimate_cost_usd(in_total, out_total),
+                "model": settings.gemini_model,
+            },
+        }
+
+    def execute_tools_node(state: FinSightState) -> Dict[str, Any]:
+        last_msg = state["messages"][-1]
+        tool_calls = getattr(last_msg, "tool_calls", None) or []
+        tool_messages: List[ToolMessage] = []
+        logs = list(state.get("tool_calls_log", []) or [])
+        errors = list(state.get("errors", []) or [])
+
+        def _invoke_one(tc: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
+            name = tc.get("name", "")
+            args = tc.get("args", {}) or {}
+            t0 = time.perf_counter()
+            tool_fn = tools_by_name.get(name)
+            if tool_fn is None:
+                dur = round((time.perf_counter() - t0) * 1000, 1)
+                return {"tool": name, "args": args, "status": "error", "duration_ms": dur, "error": f"Unknown tool: {name}"}, f"Error: unknown tool '{name}'."
+            try:
+                out = tool_fn.invoke(args)
+                dur = round((time.perf_counter() - t0) * 1000, 1)
+                return {"tool": name, "args": args, "status": "ok", "duration_ms": dur, "error": None}, str(out)
+            except Exception as exc:
+                dur = round((time.perf_counter() - t0) * 1000, 1)
+                return {"tool": name, "args": args, "status": "error", "duration_ms": dur, "error": str(exc)}, f"Tool '{name}' failed: {exc}"
+
+        # Execute multiple tool calls in parallel when independent, with per-tool timeout
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(tool_calls)))) as pool:
+            futures = [(tc, pool.submit(_invoke_one, tc)) for tc in tool_calls]
+            for tc, fut in futures:
+                try:
+                    log_entry, output_str = fut.result(timeout=settings.tool_timeout_seconds)
+                except FuturesTimeoutError:
+                    log_entry = {
+                        "tool": tc.get("name", ""),
+                        "args": tc.get("args", {}),
+                        "status": "timeout",
+                        "duration_ms": settings.tool_timeout_seconds * 1000.0,
+                        "error": "Timed out",
+                    }
+                    output_str = f"Tool '{tc.get('name')}' timed out after {settings.tool_timeout_seconds}s."
+                    errors.append(output_str)
+                logs.append(log_entry)
+                if log_entry["status"] == "error":
+                    errors.append(log_entry["error"] or "Tool error")
+                tool_messages.append(
+                    ToolMessage(
+                        content=output_str,
+                        tool_call_id=tc.get("id", f"call_{len(logs)}"),
+                    )
+                )
+
+        return {
+            "messages": tool_messages,
+            "tool_calls_log": logs,
+            "errors": errors,
+            "financial_data": dict(shared_ctx.get("financial_data", {})),
+            "calculated_metrics": dict(shared_ctx.get("calculated_metrics", {})),
+            "document_evidence": list(shared_ctx.get("document_evidence", [])),
+            "news_evidence": list(shared_ctx.get("news_evidence", [])),
+            "source_references": list(shared_ctx.get("source_references", {}).values()),
+        }
+
+    def verify_node(state: FinSightState) -> Dict[str, Any]:
+        ver_update = run_verification_node(state)
+        ver_status = ver_update["verification_status"]
+        updates: Dict[str, Any] = dict(ver_update)
+        if ver_status.get("needs_retry") and ver_status.get("retry_guidance"):
+            updates["messages"] = [
+                HumanMessage(
+                    content=(
+                        "[MANDATORY VERIFICATION RETRY GUIDANCE]: "
+                        f"{ver_status['retry_guidance']} "
+                        "Execute ONLY the missing tool call(s) now, then stop."
+                    )
+                )
+            ]
+        return updates
+
+    def generate_response_node(state: FinSightState) -> Dict[str, Any]:
+        ver_status = state.get("verification_status", {}) or {}
+        fin_data = state.get("financial_data", {}) or {}
+        calc_metrics = state.get("calculated_metrics", {}) or {}
+        doc_ev = state.get("document_evidence", []) or []
+        news_ev = state.get("news_evidence", []) or []
+        source_refs = state.get("source_references", []) or []
+
+        # Build compact grounded payload for final synthesis LLM
+        compact_fin = {}
+        for tk, cdata in fin_data.items():
+            if cdata.get("valid"):
+                compact_fin[tk] = {
+                    "profile": cdata.get("profile", {}),
+                    "currency": cdata.get("currency"),
+                    "reporting_periods": cdata.get("reporting_periods"),
+                    "statements_by_period": cdata.get("statements_by_period"),
+                    "missing_fields": cdata.get("missing_fields"),
+                }
+            else:
+                compact_fin[tk] = {"valid": False, "error": cdata.get("error")}
+
+        compact_calc = {
+            "comparison_table": calc_metrics.get("comparison_table", []),
+            "compatibility_warnings": calc_metrics.get("compatibility_warnings", []),
+            "companies": {
+                tk: {
+                    "latest_period": c.get("latest_period"),
+                    "metrics_by_period": c.get("metrics_by_period"),
+                    "trends": c.get("trends"),
+                    "risk_indicators": c.get("risk_indicators"),
+                }
+                for tk, c in (calc_metrics.get("companies", {}) or {}).items()
+                if c.get("valid")
+            },
+        }
+
+        synthesis_payload = {
+            "user_query": state.get("user_query", ""),
+            "analysis_intent": state.get("analysis_intent", ""),
+            "verification_status": ver_status,
+            "financial_data": compact_fin,
+            "calculated_metrics": compact_calc,
+            "document_evidence": [
+                {
+                    "chunk_id": d["chunk_id"],
+                    "document_name": d["document_name"],
+                    "pdf_page_number": d["pdf_page_number"],
+                    "source_url": d["source_url"],
+                    "similarity_score": d["similarity_score"],
+                    "text": d["text"][:600],
+                }
+                for d in doc_ev[:6]
+            ],
+            "news_evidence": [
+                {
+                    "title": n["title"],
+                    "source_name": n["source_name"],
+                    "published_at": n["published_at"],
+                    "source_url": n["source_url"],
+                    "evidence_type": n["evidence_type"],
+                    "snippet": n["snippet"][:400],
+                }
+                for n in news_ev[:6]
+            ],
+            "source_references": source_refs,
+        }
+
+        llm = _get_llm()
+        synth_msgs = [
+            SystemMessage(content=SYNTHESIS_SYSTEM_PROMPT),
+            HumanMessage(
+                content="Synthesize a grounded financial research response from this verified state:\n\n"
+                + json.dumps(synthesis_payload, default=str)
+            ),
+        ]
+        response = llm.invoke(synth_msgs)
+        final_text = _message_text(response)
+
+        tok = extract_token_usage(response)
+        prev_usage = dict(state.get("token_usage", {}) or {})
+        in_total = int(prev_usage.get("input_tokens", 0)) + tok["input_tokens"]
+        out_total = int(prev_usage.get("output_tokens", 0)) + tok["output_tokens"]
+
+        structured_report = {
+            "user_query": state.get("user_query", ""),
+            "identified_companies": state.get("identified_companies", []),
+            "analysis_intent": state.get("analysis_intent", ""),
+            "analysis_markdown": final_text,
+            "financial_data": fin_data,
+            "calculated_metrics": calc_metrics,
+            "document_evidence": doc_ev,
+            "news_evidence": news_ev,
+            "source_references": source_refs,
+            "verification_status": ver_status,
+            "tool_calls_log": state.get("tool_calls_log", []),
+            "retry_count": state.get("retry_count", 0),
+        }
+
+        return {
+            "final_response": final_text,
+            "structured_report": structured_report,
+            "token_usage": {
+                "input_tokens": in_total,
+                "output_tokens": out_total,
+                "estimated_cost_usd": estimate_cost_usd(in_total, out_total),
+                "model": settings.gemini_model,
+            },
+        }
+
+    def route_after_agent(state: FinSightState) -> str:
+        last_msg = state["messages"][-1]
+        tool_calls = getattr(last_msg, "tool_calls", None) or []
+        iteration = int(state.get("iteration_count", 0))
+        if tool_calls and iteration < settings.max_agent_iterations:
+            return "execute_tools"
+        return "verify"
+
+    def route_after_verify(state: FinSightState) -> str:
+        ver_status = state.get("verification_status", {}) or {}
+        if ver_status.get("needs_retry"):
+            return "agent_reason"
+        return "generate_response"
+
+    graph = StateGraph(FinSightState)
+    graph.add_node("parse_context", parse_context_node)
+    graph.add_node("agent_reason", agent_reason_node)
+    graph.add_node("execute_tools", execute_tools_node)
+    graph.add_node("verify", verify_node)
+    graph.add_node("generate_response", generate_response_node)
+
+    graph.add_edge(START, "parse_context")
+    graph.add_edge("parse_context", "agent_reason")
+    graph.add_conditional_edges(
+        "agent_reason",
+        route_after_agent,
+        {"execute_tools": "execute_tools", "verify": "verify"},
+    )
+    graph.add_edge("execute_tools", "agent_reason")
+    graph.add_conditional_edges(
+        "verify",
+        route_after_verify,
+        {"agent_reason": "agent_reason", "generate_response": "generate_response"},
+    )
+    graph.add_edge("generate_response", END)
+
+    return graph.compile()
+
+
+def run_finsight_query(
+    user_query: str,
+    session_id: str = "default",
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    prior_tickers: Optional[List[str]] = None,
+    llm_factory: Optional[Callable[[], Any]] = None,
+) -> Dict[str, Any]:
+    """Execute one end-to-end FinSight LangGraph turn."""
+    t0 = time.perf_counter()
+    shared_ctx: Dict[str, Any] = {}
+    app = build_finsight_graph(shared_ctx=shared_ctx, llm_factory=llm_factory)
+    initial_state: FinSightState = {
+        "session_id": session_id,
+        "user_query": user_query,
+        "conversation_history": conversation_history or [],
+        "identified_companies": prior_tickers or [],
+    }
+    final_state = app.invoke(initial_state)
+    final_state["duration_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return final_state
