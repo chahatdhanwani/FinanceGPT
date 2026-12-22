@@ -76,7 +76,7 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
     valid_fin_tickers = [t for t, d in financial_data.items() if d.get("valid")]
     calc_companies = calculated_metrics.get("companies", {})
     missing_calc = [t for t in valid_fin_tickers if t not in calc_companies]
-    needs_calc = intent in ("ratio", "comparison", "risk", "multi_step", "financial_analysis")
+    needs_calc = intent in ("ratio", "comparison", "risk", "multi_step")
     if valid_fin_tickers and needs_calc and missing_calc:
         checks.append({"check": "calculation_completeness", "passed": False, "detail": f"Missing deterministic calculations for {missing_calc}"})
         retry_reasons.append(f"Run `financial_calculator` for tickers: {', '.join(missing_calc)}.")

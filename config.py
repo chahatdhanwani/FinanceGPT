@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=200, alias="CHUNK_OVERLAP")
     retrieval_top_k: int = Field(default=5, alias="RETRIEVAL_TOP_K")
     retrieval_confidence_threshold: float = Field(
-        default=0.32, alias="RETRIEVAL_CONFIDENCE_THRESHOLD"
+        default=0.50, alias="RETRIEVAL_CONFIDENCE_THRESHOLD"
     )
 
     # Agent orchestration guardrails

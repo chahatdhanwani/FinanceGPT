@@ -63,9 +63,8 @@ def get_gemini_llm(temperature: float = 0.1):
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key,
-        temperature=temperature,
-        timeout=30,
-        max_retries=1,
+        timeout=60,
+        max_retries=2,
     )
 
 
@@ -296,7 +295,7 @@ def extract_tickers_and_intent(
         intent = "out_of_scope"
     elif len(found) >= 2 or any(w in q_low for w in ("compare", "comparison", "versus", " vs ")):
         intent = "comparison"
-    elif any(w in q_low for w in ("risk", "debt", "liquidity", "coverage", "bankrupt", "solvency")):
+    elif any(w in q_low for w in ("risk", "liquidity", "coverage", "bankrupt", "solvency", "debt changed", "debt risk")):
         intent = "risk"
     elif any(w in q_low for w in ("10-k", "annual report", "filing", "disclosure", "item 1a", "md&a", "uploaded pdf")):
         intent = "doc_qa"

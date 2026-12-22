@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 from functools import lru_cache
 from typing import List, Protocol
+
+# Prevent OpenMP dual-runtime segfaults on macOS Apple Silicon (torch + faiss-cpu)
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import numpy as np
 
@@ -31,7 +36,11 @@ class LocalSentenceEmbedder:
         from sentence_transformers import SentenceTransformer
 
         logger.info("Loading local SentenceTransformer model: %s", self.model_name)
-        self._model = SentenceTransformer(self.model_name)
+        try:
+            self._model = SentenceTransformer(self.model_name, local_files_only=True)
+        except Exception:
+            logger.info("Model not in local cache; downloading %s from HuggingFace Hub...", self.model_name)
+            self._model = SentenceTransformer(self.model_name)
 
     def embed_documents(self, texts: List[str]) -> np.ndarray:
         if not texts:

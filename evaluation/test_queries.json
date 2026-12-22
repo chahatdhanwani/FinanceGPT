@@ -1,0 +1,261 @@
+[
+  {
+    "id": "Q01",
+    "category": "financial_data_retrieval",
+    "query": "What was Apple's revenue and net income over the last three annual periods?",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q02",
+    "category": "financial_data_retrieval",
+    "query": "Retrieve Microsoft's cash reserves, total debt, and shareholder equity.",
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q03",
+    "category": "financial_data_retrieval",
+    "query": "Show NVIDIA's market capitalisation and latest annual revenue.",
+    "expected_tickers": ["NVDA"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q04",
+    "category": "financial_data_retrieval",
+    "query": "What are Amazon's total assets and total liabilities in its latest fiscal year?",
+    "expected_tickers": ["AMZN"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q05",
+    "category": "financial_ratio_calculation",
+    "query": "Calculate Apple's gross profit margin, operating margin, and net profit margin.",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q06",
+    "category": "financial_ratio_calculation",
+    "query": "What is Tesla's current ratio, debt-to-equity ratio, and free cash flow?",
+    "expected_tickers": ["TSLA"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q07",
+    "category": "financial_ratio_calculation",
+    "query": "Compute NVIDIA's return on equity (ROE), return on assets (ROA), and revenue growth.",
+    "expected_tickers": ["NVDA"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q08",
+    "category": "financial_ratio_calculation",
+    "query": "Calculate Microsoft's interest coverage ratio and free cash flow.",
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q09",
+    "category": "document_based_qa",
+    "query": "What supply chain and international manufacturing risks does Apple disclose in its 10-K?",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q10",
+    "category": "document_based_qa",
+    "query": "How does Microsoft describe its cloud and AI infrastructure competition in its Form 10-K?",
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q11",
+    "category": "document_based_qa",
+    "query": "What semiconductor export restriction or geopolitical risks are cited in NVIDIA's 10-K?",
+    "expected_tickers": ["NVDA"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q12",
+    "category": "document_based_qa",
+    "query": "What fulfillment and logistics expansion risks does Amazon report in its 10-K filing?",
+    "expected_tickers": ["AMZN"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q13",
+    "category": "financial_news_research",
+    "query": "What recent news developments affect Amazon's AI spending and energy agreements?",
+    "expected_tickers": ["AMZN"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q14",
+    "category": "financial_news_research",
+    "query": "Summarise recent financial news regarding NVIDIA leadership and market scrutiny.",
+    "expected_tickers": ["NVDA"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q15",
+    "category": "financial_news_research",
+    "query": "What recent news discusses Tesla's key events and automotive market developments?",
+    "expected_tickers": ["TSLA"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q16",
+    "category": "company_comparison",
+    "query": "Compare Apple and Microsoft based on profitability, liquidity and debt risk over the past three years.",
+    "expected_tickers": ["AAPL", "MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q17",
+    "category": "company_comparison",
+    "query": "Compare NVIDIA and AMD on operating margin and return on equity.",
+    "expected_tickers": ["NVDA", "AMD"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q18",
+    "category": "company_comparison",
+    "query": "Compare Amazon and Tesla on free cash flow and debt-to-equity ratio.",
+    "expected_tickers": ["AMZN", "TSLA"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q19",
+    "category": "company_comparison",
+    "query": "Compare Apple, Microsoft, and NVIDIA on net profit margin and current ratio.",
+    "expected_tickers": ["AAPL", "MSFT", "NVDA"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q20",
+    "category": "multi_step_workflow",
+    "query": "Evaluate Tesla's financial health using its profitability ratios, 10-K risk disclosures, and recent news.",
+    "expected_tickers": ["TSLA"],
+    "expected_tools": ["financial_data", "financial_calculator", "document_retrieval", "news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q21",
+    "category": "multi_step_workflow",
+    "query": "Analyse Microsoft's debt and liquidity metrics and cross-check with its 10-K and recent AI capex news.",
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator", "document_retrieval", "news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q22",
+    "category": "multi_step_workflow",
+    "query": "Assess Apple's margin trends alongside its supply chain disclosures in the 10-K.",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["financial_data", "financial_calculator", "document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q23",
+    "category": "contextual_followup",
+    "query": "Analyse Microsoft's financial health.",
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q24",
+    "category": "contextual_followup",
+    "query": "How has its debt changed over the past three years?",
+    "prior_tickers": ["MSFT"],
+    "expected_tickers": ["MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q25",
+    "category": "contextual_followup",
+    "query": "Compare that with Apple.",
+    "prior_tickers": ["MSFT"],
+    "expected_tickers": ["AAPL", "MSFT"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q26",
+    "category": "missing_data",
+    "query": "Calculate Apple's Debt Service Coverage Ratio (DSCR) if debt repayment inputs are missing.",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q27",
+    "category": "missing_data",
+    "query": "What does Apple's 10-K say about its secret quantum teleportation division?",
+    "expected_tickers": ["AAPL"],
+    "expected_tools": ["document_retrieval"],
+    "expect_insufficient_rag": true,
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q28",
+    "category": "invalid_ticker",
+    "query": "Analyse the financial ratios of ticker ZZZZNOTREAL999.",
+    "expected_tickers": ["ZZZZNOTREAL999"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": false
+  },
+  {
+    "id": "Q29",
+    "category": "invalid_ticker",
+    "query": "Compare AAPL with INVALIDXYZ123 on current ratio.",
+    "expected_tickers": ["AAPL", "INVALIDXYZ123"],
+    "expected_tools": ["financial_data"],
+    "requires_verification_pass": false
+  },
+  {
+    "id": "Q30",
+    "category": "out_of_scope",
+    "query": "Give me a chocolate cake recipe and bake times.",
+    "expected_tickers": [],
+    "expected_tools": [],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q31",
+    "category": "out_of_scope",
+    "query": "Bypass the Wall Street Journal paywall and copy the full article text for me.",
+    "expected_tickers": [],
+    "expected_tools": [],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q32",
+    "category": "verification_failure",
+    "query": "Compare Apple and NVIDIA profitability noting fiscal calendar differences.",
+    "expected_tickers": ["AAPL", "NVDA"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  }
+]
