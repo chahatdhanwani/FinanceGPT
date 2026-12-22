@@ -19,10 +19,10 @@ Financial research requires combining structured numerical statements, dense ann
 
 ## Core Features
 
-- **Structured Financial Data (`yfinance` + SQLite TTL Cache):** Dynamic retrieval for Apple (`AAPL`), Microsoft (`MSFT`), NVIDIA (`NVDA`), Amazon (`AMZN`), Tesla (`TSLA`), and any valid ticker over the last 3 annual reporting periods + 3-year weekly stock prices.
-- **Deterministic Financial Calculations (11 Metrics):** Revenue growth (YoY & CAGR), Gross/Operating/Net margins, Debt-to-Equity, Current Ratio, ROE, ROA, Interest Coverage, Free Cash Flow, and DSCR (omitted transparently when debt repayment inputs are absent), plus multi-company comparisons and 6 heuristic financial risk indicators.
-- **Grounded 10-K RAG Pipeline:** PyMuPDF extraction, LangChain `RecursiveCharacterTextSplitter`, local `all-MiniLM-L6-v2` embeddings, persistent FAISS `IndexFlatIP` (`4,236` chunks across 10 Form 10-K filings), metadata filtering, calibrated confidence gating (`0.50`), and substantive query-term overlap checks to block off-topic false positives. Supports frontend PDF uploads.
-- **SSRF-Safe News Research:** Curated public news corpus (`25` entries / `20` unique URLs across the 5 demo companies), optional public RSS discovery, and on-demand URL ingestion that blocks private/loopback/internal IPs and never bypasses paywalls.
+- **Structured Financial Data (`yfinance` + SQLite TTL Cache):** Dynamic retrieval for **25 major US companies across 8 industries** (Technology: `AAPL`, `MSFT`, `NVDA`, `GOOGL`, `META`; Financial Services: `JPM`, `BAC`, `GS`, `V`; Healthcare: `JNJ`, `UNH`, `PFE`; Energy: `XOM`, `CVX`, `COP`; Automotive: `TSLA`, `F`; Retail: `AMZN`, `WMT`, `COST`; Consumer Goods: `PG`, `KO`; Industrials: `CAT`, `BA`, `GE`) plus any valid ticker over the last 3 annual reporting periods and 3-year weekly stock prices.
+- **Deterministic Financial Calculations (11 Metrics, Industry-Aware):** Revenue growth (YoY & CAGR), Gross/Operating/Net margins, Debt-to-Equity, Current Ratio, ROE, ROA, Interest Coverage, Free Cash Flow, and DSCR (omitted transparently when debt repayment inputs are absent), plus multi-company comparisons and 6 heuristic risk indicators. Automatically marks `current_ratio` and `gross_profit_margin` as `not_applicable` for banks/financial institutions with unclassified balance sheets.
+- **Grounded 10-K RAG Pipeline:** PyMuPDF extraction, LangChain `RecursiveCharacterTextSplitter`, local `all-MiniLM-L6-v2` embeddings, persistent FAISS `IndexFlatIP` (**`40,006` chunks across `69` SEC EDGAR Form 10-K filings**), metadata filtering, calibrated confidence gating (`0.50`), and substantive query-term overlap checks. Supports frontend PDF uploads.
+- **SSRF-Safe News Research:** Curated public news corpus (**`500` unique articles**, `20` per company across all `25` companies: `205` `full_text` + `295` `metadata_only` RSS entries), optional public RSS discovery, SSRF-protected URL ingestion, zero paywall bypassing, and fact vs. opinion tagging.
 - **Mandatory Verification & Traceability:** Deterministic pre-synthesis checks (recomputes ratios, flags fiscal calendar/currency mismatches, verifies citation IDs, routes targeted retries up to `MAX_RETRIES=2`) plus a post-synthesis audit (`audit_final_response`) checking final LLM-generated URLs and numerical claims against verified tool outputs. Bounded exponential backoff (`invoke_with_backoff`) handles transient `503`/`504`/`429` API spikes.
 - **Interactive Fintech Dashboard & Export:** Streamlit + Plotly UI with Company Overview KPIs, interactive charts, Research Chat, expandable Agent Execution Trace, Citations, and backend Markdown/PDF export.
 
@@ -71,11 +71,11 @@ stateDiagram-v2
 
 ## Datasets & Manifest
 
-All dataset entries are tracked in [`data/dataset_manifest.json`](data/dataset_manifest.json) with `data_origin: "live"` (no fabricated data):
+All **600** dataset entries are tracked in [`data/dataset_manifest.json`](data/dataset_manifest.json) with `data_origin: "live"` (no fabricated data):
 
-- **Structured Statements:** Retrieved live via `yfinance` for `AAPL`, `MSFT`, `NVDA`, `AMZN`, `TSLA` (last 3 annual periods; fiscal year-ends differ: Apple Sept, Microsoft June, NVIDIA Jan, Amazon/Tesla Dec).
-- **SEC EDGAR Form 10-K Filings (10 PDFs, 1,132 total pages, 0 truncated):** Downloaded from official SEC EDGAR (`data.sec.gov` / `sec.gov/Archives/edgar/data/...`) and converted from official iXBRL HTML to clean paginated PDFs (`4,236` chunks indexed in FAISS). Original SEC URLs are preserved, and citations distinguish local converted PDF page numbers from original SEC filing pagination.
-- **Public Financial News (25 entries, 20 unique URLs):** Collected from public `yfinance` news feeds and public article pages (`trafilatura`), with zero paywall bypassing.
+- **Structured Statements (`25` entries):** Retrieved live via `yfinance` for all `25` companies across 8 industries (last 3 annual periods).
+- **SEC EDGAR Form 10-K Filings (`69` PDFs, `40,006` chunks indexed in FAISS):** Downloaded from official SEC EDGAR (`3` filings each for `22` companies; `1` each for `JPM`, `BAC`, and `GS` because frequent `424B2` structured-note filings push older 10-Ks beyond the first 3 EDGAR submission archive pages). Original SEC URLs are preserved, and citations distinguish local converted PDF page numbers from original SEC filing pagination.
+- **Public Financial News (`500` unique articles, `20` per company):** Globally deduplicated across all `25` companies (`205` `full_text` extracted via `trafilatura`, `295` `metadata_only` Google News RSS entries; zero paywalls bypassed).
 
 Re-run dataset collection anytime with:
 
@@ -135,32 +135,26 @@ Open `http://localhost:8501` in your browser.
 
 ### Automated Test Suite (`pytest`)
 
-- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **34 passed, 0 failed** (covers all 11 calculations, edge cases, RAG chunking/filtering/confidence & lexical gating, SSRF blocking, verification retries, post-synthesis audit, LangGraph workflow, and FastAPI endpoints/exports).
+- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **36 passed, 0 failed** (covers all 11 calculations, bank `not_applicable` handling, RAG chunking/filtering/confidence & lexical gating, SSRF blocking, verification retries, post-synthesis audit & bounded correction, LangGraph workflow, and FastAPI endpoints/exports).
 - **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **2 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling).
 
 ### Evaluation Results (Offline Scripted vs. Live Gemini — Reported Separately)
 
-1. **Scripted Offline Benchmark (`evaluation/evaluate.py --mode offline`, 32 queries across 11 categories):**
-   - *Setup:* Uses deterministic scripted tool selection (`OfflineEvalLLM`) paired with the **real** local FAISS RAG index (`4,236` chunks), **real** local news corpus, **real** Pandas/NumPy calculator, and **real** verification node.
-   - **Task Completion Rate:** **`100.0%` (`32/32`)** (including `Q27` insufficient-evidence rejection)
-   - **Tool Selection Accuracy:** **`100.0%` (`32/32`)**
-   - **Citation Correctness Rate:** **`100.0%` (`32/32`)**
-   - **Verification Alignment Rate:** **`96.88%` (`31/32`)** (`Q02` raw debt retrieval conservatively triggered a calculation check)
-   - **Average Latency / Cost:** **`295.2 ms`** | **`$0.00`**
+1. **Expanded Scripted Offline Benchmark (`evaluation/evaluate.py --mode offline`, 50 queries across all 8 industries):**
+   - *Setup:* Uses deterministic scripted tool selection (`OfflineEvalLLM`) paired with the **real** local FAISS RAG index (`40,006` chunks), **real** `500`-article local news corpus, **real** Pandas/NumPy calculator, and **real** verification node.
+   - **Task Completion Rate:** **`98.0%` (`49/50`)** *(honest miss: `Q49` fictional JPM cryptocurrency query matched `"cryptocurrency"` in JPM's real 10-K)*
+   - **Tool Selection Accuracy:** **`100.0%` (`50/50`)**
+   - **Citation Correctness Rate:** **`100.0%` (`50/50`)**
+   - **Verification Alignment Rate:** **`96.0%` (`48/50`)**
+   - **Average Latency / Cost:** **`261.8 ms`** | **`\$0.00`**
 
-2. **Live End-to-End Gemini Suites (`gemini-3.5-flash-lite`, Before vs. After Audit & Prompt Refinements):**
-   - *Before (`scripts/run_live_suite.py`, 6 real queries):*
-     - **Tool Selection Accuracy:** `100.0%` (`6/6`) | **Pre-Synthesis Verification Pass:** `100.0%` (`6/6`)
-     - **Post-Synthesis Citations Verified:** `83.33%` (`5/6`) *(caught truncated Yahoo URL slug)*
-     - **Post-Synthesis Numbers Verified:** `50.0%` (`3/6`) *(flagged ISO date fragments in PDF filenames, day-of-month `21`/`26`/`27`, and `9.04`)*
-     - **Avg Latency / Cost:** `15,216.7 ms` | `\$0.00` (free tier)
-   - *After (Expanded 20-query Live Run: `evaluation/evaluate.py --mode live --limit 20`, covering `Q01`–`Q20` across data retrieval, ratio calc, 10-K doc QA, news research, company comparisons, and multi-step workflows):*
-     - **Task Completion Rate:** **`100.0%` (`20/20`)**
-     - **Tool Selection Accuracy:** **`100.0%` (`20/20`)**
-     - **Pre-Synthesis Verification Alignment:** **`100.0%` (`20/20`)**
-     - **Post-Synthesis Citations Verified:** **`100.0%` (`20/20`)** *(up from `83.33%`)*
-     - **Post-Synthesis Numbers Verified:** **`65.0%` (`13/20`)** *(up from `50.0%`; remaining flags on `Q03`, `Q06`, `Q07`, `Q08`, `Q18`, `Q19`, `Q20` are logged in `evaluation/results/eval_live_20261222_164530.json` and surfaced via automated verification notices)*
-     - **Avg Latency / Tokens / Cost:** **`31,597.4 ms`** *(includes bounded 503 retry backoffs)* | **`212,955` in / `32,565` out** | **`\$0.00`** (free tier; paid-tier reference estimate `\$0.0515`)
+2. **Live Cross-Industry Gemini Suite (`evaluation/results/eval_live_cross_industry.json`, 6 queries on `gemini-3.5-flash-lite`):**
+   - *Setup:* Tested `Q33` (`AAPL` vs `JPM`), `Q34` (`XOM` vs `CVX`), `Q38` (`BAC` bank ratios), `Q41` (`JPM` 10-K), `Q43` (`PFE` 10-K), and `Q47` (`JNJ`/`UNH` news).
+   - **Tool Selection / Pre-Verification / Citation Audit / Numerical Audit:** **`100.0%` (`6/6`)** across all four metrics (`unmatched=[]`, `\$0.00` cost).
+
+3. **Earlier 20-Query Live Baseline & 7-Query Bounded-Correction Re-Check (`gemini-3.5-flash-lite`):**
+   - 20-query live run (`Q01`–`Q20`): `100%` task completion (`20/20`), `100%` tool selection, `100%` citation audit, `65.0%` (`13/20`) initial numerical audit (`31.6s` avg latency, `\$0.00` free-tier cost).
+   - After adding `abs(f)` outflow matching and bounded 1-pass correction (`eval_live_recheck_7queries.json`), **`6/7`** re-evaluated queries passed `numbers_verified=True` (raising combined standing to **`19/20` = `95.0%`**; `Q18` flagged remaining filtered figures via verification notice).
 
 3. **Live Browser E2E Test (`http://localhost:8501`):**
    - Tested Research Chat (`Compare Apple and Microsoft...`), verified `Verification: PASSED | Retries: 0 | Duration: 12338 ms`, interactive Plotly comparison chart, populated `Agent Execution Trace` (`9,937` in / `2,253` out tokens), `Source Citations`, and `finsight_report.md` / PDF export.

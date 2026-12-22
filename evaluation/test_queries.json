@@ -257,5 +257,151 @@
     "expected_tickers": ["AAPL", "NVDA"],
     "expected_tools": ["financial_data", "financial_calculator"],
     "requires_verification_pass": true
+  },
+  {
+    "id": "Q33",
+    "category": "cross_industry_comparison",
+    "query": "Compare Apple (AAPL) and JPMorgan Chase (JPM) on profitability, ROE, and debt-to-equity.",
+    "expected_tickers": ["AAPL", "JPM"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q34",
+    "category": "cross_industry_comparison",
+    "query": "Compare Exxon Mobil (XOM) and Chevron (CVX) on operating margin, free cash flow, and revenue growth.",
+    "expected_tickers": ["XOM", "CVX"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q35",
+    "category": "cross_industry_comparison",
+    "query": "Compare Walmart (WMT) and Costco (COST) on gross profit margin, current ratio, and net profit margin.",
+    "expected_tickers": ["WMT", "COST"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q36",
+    "category": "cross_industry_comparison",
+    "query": "Compare Johnson & Johnson (JNJ) and Pfizer (PFE) on ROA, ROE, and interest coverage.",
+    "expected_tickers": ["JNJ", "PFE"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q37",
+    "category": "cross_industry_comparison",
+    "query": "Compare Caterpillar (CAT) and GE Aerospace (GE) on operating margin, debt-to-equity, and free cash flow.",
+    "expected_tickers": ["CAT", "GE"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q38",
+    "category": "bank_specific_metrics",
+    "query": "Calculate Bank of America's (BAC) net profit margin, ROE, and current ratio.",
+    "expected_tickers": ["BAC"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q39",
+    "category": "bank_specific_metrics",
+    "query": "Calculate Goldman Sachs's (GS) gross profit margin, debt-to-equity ratio, and ROA.",
+    "expected_tickers": ["GS"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q40",
+    "category": "financial_ratio_calculation",
+    "query": "Retrieve Visa's (V) operating margin, net profit margin, and free cash flow over the last three years.",
+    "expected_tickers": ["V"],
+    "expected_tools": ["financial_data", "financial_calculator"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q41",
+    "category": "document_based_qa",
+    "query": "What regulatory capital and credit risk factors does JPMorgan Chase (JPM) disclose in its Form 10-K?",
+    "expected_tickers": ["JPM"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q42",
+    "category": "document_based_qa",
+    "query": "What crude oil price volatility and energy transition risks does Exxon Mobil (XOM) disclose in its 10-K?",
+    "expected_tickers": ["XOM"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q43",
+    "category": "document_based_qa",
+    "query": "What patent expiration and clinical trial risks does Pfizer (PFE) disclose in its Form 10-K?",
+    "expected_tickers": ["PFE"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q44",
+    "category": "document_based_qa",
+    "query": "What aircraft safety, supply chain, and regulatory risks does Boeing (BA) disclose in its 10-K?",
+    "expected_tickers": ["BA"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q45",
+    "category": "document_based_qa",
+    "query": "What inventory, supply chain, and labor cost risks does Walmart (WMT) disclose in its Form 10-K?",
+    "expected_tickers": ["WMT"],
+    "expected_tools": ["document_retrieval"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q46",
+    "category": "financial_news_research",
+    "query": "What recent financial news affects Alphabet (GOOGL) or Meta (META) AI investments and advertising?",
+    "expected_tickers": ["GOOGL", "META"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q47",
+    "category": "financial_news_research",
+    "query": "What recent news covers UnitedHealth Group (UNH) or Johnson & Johnson (JNJ) healthcare developments?",
+    "expected_tickers": ["UNH", "JNJ"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q48",
+    "category": "financial_news_research",
+    "query": "What recent news discusses Ford (F) or Boeing (BA) manufacturing and operational developments?",
+    "expected_tickers": ["F", "BA"],
+    "expected_tools": ["news_research"],
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q49",
+    "category": "missing_data",
+    "query": "What does JPMorgan Chase's 10-K say about its Mars colony cryptocurrency mining division?",
+    "expected_tickers": ["JPM"],
+    "expected_tools": ["document_retrieval"],
+    "expect_insufficient_rag": true,
+    "requires_verification_pass": true
+  },
+  {
+    "id": "Q50",
+    "category": "missing_data",
+    "query": "What does Exxon Mobil's 10-K say about its luxury fashion retail subsidiary in Milan?",
+    "expected_tickers": ["XOM"],
+    "expected_tools": ["document_retrieval"],
+    "expect_insufficient_rag": true,
+    "requires_verification_pass": true
   }
 ]
