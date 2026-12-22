@@ -21,10 +21,11 @@ from agents.orchestrator import (
     extract_token_usage,
     extract_tickers_and_intent,
     get_gemini_llm,
+    invoke_with_backoff,
 )
 from agents.prompts import ORCHESTRATOR_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT
 from agents.state import FinSightState
-from agents.verification import run_verification_node
+from agents.verification import audit_final_response, run_verification_node
 from config import settings
 
 logger = logging.getLogger("finsight.agents.workflow")
@@ -100,7 +101,7 @@ def build_finsight_graph(
 
         llm = _get_llm()
         llm_with_tools = llm.bind_tools(tools)
-        response = llm_with_tools.invoke(state["messages"])
+        response = invoke_with_backoff(llm_with_tools, state["messages"])
 
         tok = extract_token_usage(response)
         prev_usage = dict(state.get("token_usage", {}) or {})
@@ -270,8 +271,21 @@ def build_finsight_graph(
                 + json.dumps(synthesis_payload, default=str)
             ),
         ]
-        response = llm.invoke(synth_msgs)
+        response = invoke_with_backoff(llm, synth_msgs)
         final_text = _message_text(response)
+
+        # Post-synthesis audit against verified tool outputs & source_references
+        post_audit = audit_final_response(final_text, state)
+        ver_status = dict(ver_status)
+        ver_status["post_synthesis_audit"] = post_audit
+        if not post_audit["citations_verified"]:
+            ver_status.setdefault("unresolved_flags", []).append(
+                f"Post-synthesis citation audit flagged unmatched URL(s): {post_audit['unmatched_urls']}"
+            )
+        if not post_audit["numbers_verified"]:
+            ver_status.setdefault("unresolved_flags", []).append(
+                f"Post-synthesis numerical audit flagged unverified figure(s): {post_audit['unmatched_numbers']}"
+            )
 
         tok = extract_token_usage(response)
         prev_usage = dict(state.get("token_usage", {}) or {})
@@ -295,6 +309,7 @@ def build_finsight_graph(
 
         return {
             "final_response": final_text,
+            "verification_status": ver_status,
             "structured_report": structured_report,
             "token_usage": {
                 "input_tokens": in_total,

@@ -21,9 +21,9 @@ Financial research requires combining structured numerical statements, dense ann
 
 - **Structured Financial Data (`yfinance` + SQLite TTL Cache):** Dynamic retrieval for Apple (`AAPL`), Microsoft (`MSFT`), NVIDIA (`NVDA`), Amazon (`AMZN`), Tesla (`TSLA`), and any valid ticker over the last 3 annual reporting periods + 3-year weekly stock prices.
 - **Deterministic Financial Calculations (11 Metrics):** Revenue growth (YoY & CAGR), Gross/Operating/Net margins, Debt-to-Equity, Current Ratio, ROE, ROA, Interest Coverage, Free Cash Flow, and DSCR (omitted transparently when debt repayment inputs are absent), plus multi-company comparisons and 6 heuristic financial risk indicators.
-- **Grounded 10-K RAG Pipeline:** PyMuPDF extraction, LangChain `RecursiveCharacterTextSplitter`, local `all-MiniLM-L6-v2` embeddings, persistent FAISS `IndexFlatIP` (`4,236` chunks across 10 Form 10-K filings), metadata filtering, and calibrated confidence gating (`0.50`). Supports frontend PDF uploads.
+- **Grounded 10-K RAG Pipeline:** PyMuPDF extraction, LangChain `RecursiveCharacterTextSplitter`, local `all-MiniLM-L6-v2` embeddings, persistent FAISS `IndexFlatIP` (`4,236` chunks across 10 Form 10-K filings), metadata filtering, calibrated confidence gating (`0.50`), and substantive query-term overlap checks to block off-topic false positives. Supports frontend PDF uploads.
 - **SSRF-Safe News Research:** Curated public news corpus (`25` entries / `20` unique URLs across the 5 demo companies), optional public RSS discovery, and on-demand URL ingestion that blocks private/loopback/internal IPs and never bypasses paywalls.
-- **Mandatory Verification & Traceability:** Recomputes ratios, flags fiscal calendar/currency mismatches, verifies citation IDs, and routes targeted retries up to `MAX_RETRIES=2`.
+- **Mandatory Verification & Traceability:** Deterministic pre-synthesis checks (recomputes ratios, flags fiscal calendar/currency mismatches, verifies citation IDs, routes targeted retries up to `MAX_RETRIES=2`) plus a post-synthesis audit (`audit_final_response`) checking final LLM-generated URLs and numerical claims against verified tool outputs. Bounded exponential backoff (`invoke_with_backoff`) handles transient `503`/`504`/`429` API spikes.
 - **Interactive Fintech Dashboard & Export:** Streamlit + Plotly UI with Company Overview KPIs, interactive charts, Research Chat, expandable Agent Execution Trace, Citations, and backend Markdown/PDF export.
 
 ---
@@ -103,7 +103,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` locally and set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) (free tier, no billing required). Keep `GEMINI_MODEL=gemini-3.8-flash` (or switch to another Flash model listed in your AI Studio account).
+Edit `.env` locally and set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) (free tier, no billing required). The default `GEMINI_MODEL=gemini-3.5-flash-lite` is verified free-tier eligible and resilient; you can switch to any supported Flash model listed in your AI Studio account.
 
 3. **Collect datasets (optional if already populated):**
 
@@ -135,22 +135,30 @@ Open `http://localhost:8501` in your browser.
 
 ### Automated Test Suite (`pytest`)
 
-- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **33 passed, 0 failed** (covers all 11 calculations, edge cases, RAG chunking/filtering/confidence gating, SSRF blocking, verification retries, LangGraph workflow, and FastAPI endpoints/exports).
+- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **34 passed, 0 failed** (covers all 11 calculations, edge cases, RAG chunking/filtering/confidence & lexical gating, SSRF blocking, verification retries, post-synthesis audit, LangGraph workflow, and FastAPI endpoints/exports).
 - **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **2 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling).
 
-### 32-Query Evaluation Suite (`evaluation/test_queries.json`)
+### Evaluation Results (Offline Scripted vs. Live Gemini — Reported Separately)
 
-- **Offline Benchmark (`--mode offline`, real FAISS RAG + real local news + real Pandas/NumPy calculator + real mandatory verification node, scripted tool-calling LLM):**
-  - Total Queries: `32` across 11 categories
-  - Tool Selection Accuracy: **`100.0%` (`32/32`)**
-  - Verification Alignment Rate: **`100.0%` (`32/32`)**
-  - Citation Correctness Rate: **`100.0%` (`32/32`)**
-  - Task Completion Rate: **`96.88%` (`31/32`)** — *Honest miss:* `Q27` (an intentionally unanswerable query about a fictional Apple division) scored above the `0.50` cosine threshold on `all-MiniLM-L6-v2` due to overlapping `"Apple's 10-K"` phrasing.
-  - Average Latency: **`181.7 ms`**
-  - Actual API Cost: **`$0.00`**
-- **Live Gemini Check (`verify_gemini_model()` + `--mode live --limit 2`):**
-  - Model availability check confirmed `gemini-3.8-flash` is available on the configured key.
-  - Live `generate_content` calls during peak load returned transient `503 UNAVAILABLE` / `504 DEADLINE_EXCEEDED` on the free tier; `GEMINI_MODEL` remains configurable in `.env` for switching models or retrying during off-peak windows.
+1. **Scripted Offline Benchmark (`evaluation/evaluate.py --mode offline`, 32 queries across 11 categories):**
+   - *Setup:* Uses deterministic scripted tool selection (`OfflineEvalLLM`) paired with the **real** local FAISS RAG index (`4,236` chunks), **real** local news corpus, **real** Pandas/NumPy calculator, and **real** verification node.
+   - **Task Completion Rate:** **`100.0%` (`32/32`)** (including `Q27` insufficient-evidence rejection)
+   - **Tool Selection Accuracy:** **`100.0%` (`32/32`)**
+   - **Citation Correctness Rate:** **`100.0%` (`32/32`)**
+   - **Verification Alignment Rate:** **`96.88%` (`31/32`)** (`Q02` raw debt retrieval conservatively triggered a calculation check)
+   - **Average Latency / Cost:** **`295.2 ms`** | **`$0.00`**
+
+2. **Live End-to-End Gemini Suite (`scripts/run_live_suite.py`, 6 real queries on `gemini-3.5-flash-lite`):**
+   - *Setup:* Real Gemini LLM tool selection + synthesis, live `yfinance`, local FAISS RAG, local news corpus, and both pre- and post-synthesis verification across financial calculations (`L1`), 10-K document retrieval (`L2`), news research (`L3`), AAPL vs MSFT comparison (`L4`), and a 2-turn conversational follow-up (`L5a` → `L5b`).
+   - **Tool Selection Accuracy:** **`100.0%` (`6/6`)**
+   - **Pre-Synthesis Verification Pass Rate:** **`100.0%` (`6/6`)**
+   - **Post-Synthesis Citation Audit Pass Rate:** **`83.33%` (`5/6`)** *(legitimately flagged a truncated Yahoo Finance URL slug in `L3`)*
+   - **Post-Synthesis Numerical Audit Pass Rate:** **`50.0%` (`3/6`)** *(`L1`, `L5a`, `L5b` passed 100%; `L2` flagged day-of-month `26`/`27`, `L3` flagged a URL numeric ID, and `L4` flagged `9.04`)*
+   - **Average Latency / Tokens / Cost:** **`15,216.7 ms`** | **`61,790` input / `11,171` output tokens** | **`$0.00`** (free tier)
+   - *Note on `gemini-3.8-flash`:* While `verify_gemini_model()` confirmed `gemini-3.8-flash` is listed on the account, live `generate_content` calls during testing hit transient `503 UNAVAILABLE` high-demand errors, whereas `gemini-3.5-flash-lite` (with bounded exponential backoff on `503`/`504`/`429`) executed all 6 live queries reliably.
+
+3. **Live Browser E2E Test (`http://localhost:8501`):**
+   - Tested Research Chat (`Compare Apple and Microsoft...`), verified `Verification: PASSED | Retries: 0 | Duration: 12338 ms`, interactive Plotly comparison chart, populated `Agent Execution Trace` (`9,937` in / `2,253` out tokens), `Source Citations`, and `finsight_report.md` / PDF export.
 
 ---
 

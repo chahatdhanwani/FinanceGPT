@@ -12,7 +12,8 @@ bypassed by the LLM. Uses deterministic Python checks to validate:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Set
 
 from config import settings
 from tools.financial_calculator import calculate_company_metrics
@@ -139,4 +140,103 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "verification_status": verification_status,
         "retry_count": retry_count + (1 if can_retry else 0),
+    }
+
+
+def _collect_verified_numbers(state: Dict[str, Any]) -> Set[float]:
+    """Collect all numerical values present in verified tool outputs (including scaled M/B/T & % forms)."""
+    nums: Set[float] = set()
+
+    def _add_val(v: Any) -> None:
+        if isinstance(v, bool) or v is None:
+            return
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return
+        nums.add(f)
+        # Allow scaled representations (thousands, millions, billions, trillions) and percentage (x100)
+        for scale in (1e3, 1e6, 1e9, 1e12):
+            nums.add(f / scale)
+        nums.add(f * 100.0)
+
+    for cdata in (state.get("financial_data") or {}).values():
+        if not isinstance(cdata, dict):
+            continue
+        prof = cdata.get("profile") or {}
+        for k in ("market_cap", "current_price", "shares_outstanding"):
+            _add_val(prof.get(k))
+        for row in (cdata.get("statements_by_period") or {}).values():
+            for v in (row or {}).values():
+                _add_val(v)
+
+    for c_res in ((state.get("calculated_metrics") or {}).get("companies") or {}).values():
+        if not isinstance(c_res, dict):
+            continue
+        for p_metrics in (c_res.get("metrics_by_period") or {}).values():
+            for m_obj in (p_metrics or {}).values():
+                _add_val(m_obj.get("value"))
+        for t_obj in (c_res.get("trends") or {}).values():
+            if isinstance(t_obj, dict):
+                for k in ("value", "start_value", "end_value", "delta"):
+                    _add_val(t_obj.get(k))
+        for r_obj in c_res.get("risk_indicators") or []:
+            if isinstance(r_obj, dict):
+                _add_val(r_obj.get("observed_value"))
+                _add_val(r_obj.get("threshold"))
+
+    # Also collect numbers appearing inside retrieved document/news snippets
+    for d in state.get("document_evidence") or []:
+        _add_val(d.get("pdf_page_number"))
+        for m in re.findall(r"\b\d+(?:,\d{3})*(?:\.\d+)?\b", d.get("text", "")):
+            _add_val(m.replace(",", ""))
+    for n in state.get("news_evidence") or []:
+        for m in re.findall(r"\b\d+(?:,\d{3})*(?:\.\d+)?\b", (n.get("title", "") + " " + n.get("snippet", ""))):
+            _add_val(m.replace(",", ""))
+
+    return nums
+
+
+def audit_final_response(response_text: str, state: Dict[str, Any]) -> Dict[str, Any]:
+    """Check URLs and numerical figures in the final LLM response against verified tool outputs."""
+    text = response_text or ""
+    refs = state.get("source_references") or []
+    allowed_urls = {str(r.get("source_url", "")).rstrip("/") for r in refs if r.get("source_url")}
+
+    cited_urls = [u.rstrip(").,;:]") for u in re.findall(r"https?://[^\s<>\]\)]+", text)]
+    unmatched_urls = [u for u in cited_urls if u.rstrip("/") not in allowed_urls]
+
+    # Strip URLs, markdown link targets, and dates before auditing financial numbers
+    text_no_urls = re.sub(r"https?://[^\s<>\]\)]+", " ", text)
+    text_no_dates = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text_no_urls)
+
+    verified_nums = _collect_verified_numbers(state)
+    # Extract numbers with decimal points, %, or >= 15 (skipping years 1990-2035 and small list ordinals)
+    raw_matches = re.findall(r"(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)(?=%|\s*[BMKTbmkt]\b|x\b|\b)", text_no_dates)
+    unmatched_numbers: List[str] = []
+    for tok in raw_matches:
+        try:
+            val = float(tok.replace(",", ""))
+        except ValueError:
+            continue
+        if val in (10.0,) or (1990 <= val <= 2035 and "." not in tok):
+            continue
+        if "." not in tok and val < 15:
+            continue
+        if not verified_nums:
+            unmatched_numbers.append(tok)
+            continue
+        # Match within 2% relative tolerance (or 0.05 absolute) for display rounding (e.g., 46.2% vs 46.21%)
+        matched = any(
+            abs(val - v) <= max(0.05, abs(v) * 0.02)
+            for v in verified_nums
+        )
+        if not matched and tok not in unmatched_numbers:
+            unmatched_numbers.append(tok)
+
+    return {
+        "citations_verified": len(unmatched_urls) == 0,
+        "unmatched_urls": unmatched_urls,
+        "numbers_verified": len(unmatched_numbers) == 0,
+        "unmatched_numbers": unmatched_numbers[:10],
     }

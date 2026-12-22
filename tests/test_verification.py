@@ -1,6 +1,6 @@
 """Unit tests for the mandatory verification node (`agents/verification.py`)."""
 
-from agents.verification import run_verification_node
+from agents.verification import audit_final_response, run_verification_node
 from config import settings
 
 
@@ -98,3 +98,17 @@ def test_verification_preserves_compatibility_warnings() -> None:
     res = run_verification_node(st)
     vs = res["verification_status"]
     assert "Fiscal year-end dates differ across companies." in vs["unresolved_flags"]
+
+
+def test_post_synthesis_audit_catches_ungrounded_numbers_and_urls() -> None:
+    st = _base_valid_state()
+    good_text = "Gross margin was 50.0% and current ratio was 2.00x (https://example.com)."
+    good_audit = audit_final_response(good_text, st)
+    assert good_audit["citations_verified"] is True
+    assert good_audit["numbers_verified"] is True
+
+    bad_text = "Gross margin was 99.5% per https://hallucinated-source.example/fake."
+    bad_audit = audit_final_response(bad_text, st)
+    assert bad_audit["citations_verified"] is False
+    assert bad_audit["numbers_verified"] is False
+    assert "99.5" in bad_audit["unmatched_numbers"]

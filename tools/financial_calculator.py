@@ -640,14 +640,32 @@ def run_financial_calculation_tool(
     currencies: Dict[str, str] = {}
     latest_periods: Dict[str, str] = {}
 
+    METRIC_ALIASES = {
+        "gross_margin": "gross_profit_margin",
+        "operating_margin": "operating_profit_margin",
+        "net_margin": "net_profit_margin",
+        "roe": "return_on_equity",
+        "roa": "return_on_assets",
+        "fcf": "free_cash_flow",
+        "dscr": "debt_service_coverage",
+        "debt_to_equity_ratio": "debt_to_equity",
+        "interest_coverage_ratio": "interest_coverage",
+    }
+    normalized_req = None
+    if requested_metrics:
+        normalized_req = {
+            METRIC_ALIASES.get(m.strip().lower(), m.strip().lower())
+            for m in requested_metrics
+            if m and m.strip()
+        }
+
     for ticker, cdata in financial_data_by_ticker.items():
         calc = calculate_company_metrics(cdata, risk_thresholds=risk_thresholds)
-        if requested_metrics:
-            req_set = set(requested_metrics)
+        if normalized_req:
             for p_str, p_metrics in calc.get("metrics_by_period", {}).items():
-                calc["metrics_by_period"][p_str] = {
-                    k: v for k, v in p_metrics.items() if k in req_set
-                }
+                filtered = {k: v for k, v in p_metrics.items() if k in normalized_req}
+                if filtered:
+                    calc["metrics_by_period"][p_str] = filtered
         per_company[ticker] = calc
         if calc.get("valid"):
             currencies[ticker] = calc.get("currency", "USD")

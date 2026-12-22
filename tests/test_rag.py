@@ -137,6 +137,17 @@ def test_pdf_extraction_chunking_metadata_filter_and_confidence(tmp_path: Path) 
     assert miss["sufficient_evidence"] is False
     assert miss["passages"] == []
 
+    # Query sharing boilerplate company name ("Apple's 10-K") but zero substantive term overlap
+    bogus = retrieve_documents(
+        query="What does Apple's 10-K say about its secret quantum teleportation division?",
+        ticker="AAPL",
+        confidence_threshold=0.10,
+        vector_store=store,
+        embedder=emb,
+    )
+    assert bogus["sufficient_evidence"] is False
+    assert bogus["passages"] == []
+
 
 def test_chunk_overlap_preserves_page_numbers() -> None:
     long_text = " ".join([f"word{i}" for i in range(450)])

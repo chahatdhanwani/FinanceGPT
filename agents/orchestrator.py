@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import random
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from langchain_core.tools import tool
@@ -64,8 +66,32 @@ def get_gemini_llm(temperature: float = 0.1):
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key,
         timeout=60,
-        max_retries=2,
+        max_retries=1,
     )
+
+
+def invoke_with_backoff(
+    runnable: Any,
+    messages: Any,
+    max_attempts: int = 4,
+    base_delay: float = 2.0,
+    max_delay: float = 15.0,
+) -> Any:
+    """Invoke an LLM runnable with bounded exponential backoff on transient 503/504/429 errors."""
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return runnable.invoke(messages)
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).upper()
+            is_transient = any(code in msg for code in ("503", "504", "429", "UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED"))
+            if not is_transient or attempt == max_attempts:
+                raise
+            delay = min(max_delay, base_delay * (2 ** (attempt - 1))) + random.uniform(0.1, 0.6)
+            logger.warning("Transient Gemini error on attempt %d/%d (%s). Retrying in %.1fs...", attempt, max_attempts, str(exc)[:100], delay)
+            time.sleep(delay)
+    raise last_exc  # pragma: no cover
 
 
 def extract_token_usage(ai_message: Any) -> Dict[str, int]:

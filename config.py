@@ -53,9 +53,10 @@ DEFAULT_RISK_THRESHOLDS: Dict[str, float] = {
 # Reference paid-tier USD pricing per 1M tokens (for cost visibility when using
 # paid keys). When using the Google AI Studio free tier, actual billed cost is $0.
 MODEL_REFERENCE_PRICING_PER_1M: Dict[str, Dict[str, float]] = {
+    "gemini-3.5-flash-lite": {"input": 0.15, "output": 0.60},
+    "gemini-3.1-flash-lite": {"input": 0.15, "output": 0.60},
     "gemini-3.8-flash": {"input": 0.75, "output": 3.75},
-    "gemini-3.1-flash-lite-preview": {"input": 0.15, "output": 0.60},
-    "default": {"input": 0.75, "output": 3.75},
+    "default": {"input": 0.15, "output": 0.60},
 }
 
 
@@ -70,7 +71,7 @@ class Settings(BaseSettings):
 
     # LLM configuration
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
 
     # Local embeddings & RAG configuration
     embedding_model: str = Field(default="all-MiniLM-L6-v2", alias="EMBEDDING_MODEL")

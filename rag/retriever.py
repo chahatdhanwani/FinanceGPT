@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.storage import load_manifest, upsert_manifest_entry
-from config import PROJECT_ROOT, settings
+from config import DEMO_COMPANIES, PROJECT_ROOT, settings
 from rag.chunking import chunk_pdf_pages
 from rag.embeddings import Embedder, get_embedder
 from rag.ingestion import compute_sha256, extract_pdf_pages
@@ -126,6 +127,31 @@ def ensure_manifest_pdfs_indexed(
     }
 
 
+_GENERIC_RAG_STOPWORDS = {
+    "what", "does", "about", "from", "with", "that", "this", "their", "there", "which",
+    "where", "when", "have", "been", "into", "over", "under", "form", "annual", "report",
+    "reports", "filing", "filings", "company", "companies", "disclose", "discloses",
+    "disclosed", "mention", "mentions", "state", "states", "tell", "say", "says",
+    "apple", "microsoft", "nvidia", "amazon", "tesla", "inc", "corp", "corporation",
+}
+
+
+def _has_substantive_term_overlap(query: str, passages: List[Dict[str, Any]], ticker: Optional[str]) -> bool:
+    """Verify at least one specific non-boilerplate query term appears in retrieved passages."""
+    tokens = set(re.findall(r"[a-z]{4,}", (query or "").lower()))
+    stop = set(_GENERIC_RAG_STOPWORDS)
+    if ticker:
+        stop.add(ticker.lower())
+        if ticker.upper() in DEMO_COMPANIES:
+            for part in re.findall(r"[a-z]+", DEMO_COMPANIES[ticker.upper()].name.lower()):
+                stop.add(part)
+    content_terms = tokens - stop
+    if len(content_terms) < 2:
+        return True
+    combined_text = " ".join((p.get("text") or "").lower() for p in passages)
+    return any(term in combined_text for term in content_terms)
+
+
 def retrieve_documents(
     query: str,
     ticker: Optional[str] = None,
@@ -209,6 +235,19 @@ def retrieve_documents(
                 "text": chunk["text"],
             }
         )
+
+    if top_score < 0.65 and not _has_substantive_term_overlap(query, passages, ticker):
+        return {
+            "status": "insufficient_evidence",
+            "sufficient_evidence": False,
+            "confidence_threshold": threshold,
+            "top_score": round(float(top_score), 4),
+            "passages": [],
+            "message": (
+                f"Retrieved passages (top score {top_score:.3f}) did not contain any specific query terms; "
+                "sufficient grounded document evidence is unavailable."
+            ),
+        }
 
     return {
         "status": "ok",
