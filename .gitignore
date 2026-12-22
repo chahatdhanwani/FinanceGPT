@@ -1,0 +1,34 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local databases & rebuilt indices
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/faiss_index/
+
+# Downloaded large filings & user-uploaded PDFs (reproducible via scripts/collect_datasets.py)
+data/annual_reports/*.pdf
+data/annual_reports/*.htm
+data/annual_reports/*.html
+data/annual_reports/uploads/
+
+# Evaluation scratch artifacts (keep final summary JSON/MD you choose to commit)
+*.log
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
