@@ -19,22 +19,20 @@ data/*.db-wal
 data/*.db-shm
 data/faiss_index/
 
-# Downloaded large filings & user-uploaded PDFs (reproducible via scripts/collect_datasets.py)
+# Downloaded large filings, user-uploaded PDFs & downloaded news article content (reproducible via scripts/collect_datasets.py)
 data/annual_reports/*.pdf
 data/annual_reports/*.htm
 data/annual_reports/*.html
 data/annual_reports/uploads/
-data/news_articles/ingested_urls.json
+data/news_articles/*.json
 
-# Evaluation scratch artifacts & internal/personal prep docs
+# Evaluation results & internal/personal docs (keep evaluation code and test_queries.json)
 *.log
 UI_TEST_REPORT.md
 FINAL_EVALUATION_REPORT.md
 implementation_plan.pdf
-docs/INTERVIEW_GUIDE.md
-evaluation/results/eval_offline_20261222_12*.json
-evaluation/results/eval_live_20261222_*.json
-evaluation/results/eval_live_recheck_7queries.json
+docs/*.md
+evaluation/results/*.json
 
 # OS / Editor
 .DS_Store

@@ -103,20 +103,20 @@ stateDiagram-v2
 
 ## Dataset Coverage & Reproducibility
 
-The repository tracks public-source curated news articles (`data/news_articles/*.json`, 25 companies) and the dataset manifest (`data/dataset_manifest.json`). Large downloaded SEC Form 10-K PDFs, user-uploaded PDFs, FAISS vector indexes, and SQLite databases are excluded from version control and generated locally.
+The repository tracks the dataset manifest (`data/dataset_manifest.json`) and evaluation query suite (`evaluation/test_queries.json`). Downloaded SEC Form 10-K PDFs, downloaded news article content (`data/news_articles/*.json`), user-uploaded PDFs, FAISS vector indexes, and SQLite databases are excluded from version control and generated locally.
 
 - **25 Companies Across 8 Industries:** Technology (`AAPL`, `MSFT`, `NVDA`, `GOOGL`, `META`), Financial Services (`JPM`, `BAC`, `GS`, `V`), Healthcare (`JNJ`, `UNH`, `PFE`), Energy (`XOM`, `CVX`, `COP`), Automotive (`TSLA`, `F`), Retail (`AMZN`, `WMT`, `COST`), Consumer Goods (`PG`, `KO`), and Industrials (`CAT`, `BA`, `GE`).
 - **Reproducible Dataset Collection & Indexing:**
   ```bash
   .venv/bin/python scripts/collect_datasets.py
   ```
-  This downloads available SEC EDGAR Form 10-K filings (respecting SEC `User-Agent` and rate limits), fetches `yfinance` financial statements, builds `data/dataset_manifest.json`, and indexes documents into `data/faiss_index/`.
+  This downloads available SEC EDGAR Form 10-K filings (respecting SEC `User-Agent` and rate limits), collects public financial news articles, fetches `yfinance` financial statements, updates `data/dataset_manifest.json`, and indexes documents into `data/faiss_index/`.
 
 ---
 
 ## Evaluation & Test Results
 
-Full methodology and metrics are documented in [docs/EVALUATION.md](docs/EVALUATION.md):
+Offline scripted evaluations (using deterministic tool selection paired with the real local FAISS index, news corpus, calculator, and verification node) are reported separately from live Gemini runs (`gemini-3.5-flash-lite`, `$0.00` free-tier cost):
 
 - **Offline Regression Suite (`.venv/bin/pytest tests/ -m "not live" -v`):** **49 passed, 0 failed**.
 - **Live `yfinance` Tests (`.venv/bin/pytest tests/test_financial_data.py -m live -v`):** **3 passed, 0 failed**.
@@ -155,14 +155,6 @@ Full methodology and metrics are documented in [docs/EVALUATION.md](docs/EVALUAT
    .venv/bin/streamlit run frontend/app.py --server.port 8501
    ```
    Open `http://localhost:8501` in your browser.
-
----
-
-## Documentation
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture, state machine, and design rationale.
-- [docs/TECHNICAL_WALKTHROUGH.md](docs/TECHNICAL_WALKTHROUGH.md) — Module-by-module implementation walkthrough and traced query example.
-- [docs/EVALUATION.md](docs/EVALUATION.md) — Offline benchmark, live Gemini evaluation results, and regression test commands.
 
 ---
 
