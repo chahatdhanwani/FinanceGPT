@@ -184,15 +184,31 @@ def retrieve_documents(
 
     emb = embedder or get_embedder()
     q_vec = emb.embed_query(query)
-    matches = store.search(
-        query_vector=q_vec,
-        top_k=k,
-        ticker=ticker,
-        doc_type=doc_type,
-        reporting_period=reporting_period,
-        doc_ids=doc_ids,
-        prefer_latest=prefer_latest,
-    )
+    if doc_ids and len(doc_ids) >= 2:
+        per_doc_k = max(2, (k + len(doc_ids) - 1) // len(doc_ids))
+        matches = []
+        for did in doc_ids:
+            matches.extend(
+                store.search(
+                    query_vector=q_vec,
+                    top_k=per_doc_k,
+                    ticker=ticker,
+                    doc_type=doc_type,
+                    reporting_period=reporting_period,
+                    doc_ids=[did],
+                    prefer_latest=prefer_latest,
+                )
+            )
+    else:
+        matches = store.search(
+            query_vector=q_vec,
+            top_k=k,
+            ticker=ticker,
+            doc_type=doc_type,
+            reporting_period=reporting_period,
+            doc_ids=doc_ids,
+            prefer_latest=prefer_latest,
+        )
 
     if not matches:
         return {
@@ -205,7 +221,10 @@ def retrieve_documents(
         }
 
     top_score = max(score for _, score in matches)
-    qualified = [(chunk, score) for chunk, score in matches if score >= threshold]
+    # In explicit doc_ids scope (selected/uploaded), generic queries like "compare both and summarise"
+    # must still retrieve balanced passages without failing semantic/keyword thresholds.
+    effective_threshold = 0.0 if doc_ids else threshold
+    qualified = [(chunk, score) for chunk, score in matches if score >= effective_threshold]
 
     if not qualified:
         return {
@@ -240,7 +259,7 @@ def retrieve_documents(
             }
         )
 
-    if top_score < 0.65 and not _has_substantive_term_overlap(query, passages, ticker):
+    if not doc_ids and top_score < 0.65 and not _has_substantive_term_overlap(query, passages, ticker):
         return {
             "status": "insufficient_evidence",
             "sufficient_evidence": False,

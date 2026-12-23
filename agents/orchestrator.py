@@ -363,8 +363,13 @@ def extract_tickers_and_intent(
     query: str,
     prior_tickers: Optional[List[str]] = None,
     has_uploaded_docs: bool = False,
+    scope_mode: str = "all",
+    selected_sources: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[List[str], str, bool]:
     """Deterministically extract company tickers, analysis intent, and upload scoping."""
+    if scope_mode == "selected" and selected_sources:
+        return [], "selected_sources_qa", False
+
     q_low = (query or "").lower()
     found: List[str] = []
 

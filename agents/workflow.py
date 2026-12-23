@@ -107,6 +107,8 @@ def build_finsight_graph(
             query,
             prior_tickers=prior_tickers,
             has_uploaded_docs=bool(uploaded_docs),
+            scope_mode=scope_mode,
+            selected_sources=selected_sources,
         )
 
         msgs: List[Any] = [SystemMessage(content=ORCHESTRATOR_SYSTEM_PROMPT)]
@@ -125,12 +127,15 @@ def build_finsight_graph(
         hint_parts.append(f"Intent: {intent}")
         hint_parts.append(f"scope_mode={scope_mode}")
         if scope_mode == "selected":
-            sel_summary = "; ".join(
-                f"{s.get('title')} (type={s.get('doc_type')}, id={s.get('id')})"
-                for s in selected_sources
+            sel_lines = [
+                f"[{idx}] {'Article' if s.get('doc_type') == 'news_article' else 'PDF'}: \"{s.get('title')}\" (id={s.get('id')})"
+                for idx, s in enumerate(selected_sources, start=1)
+            ]
+            hint_parts.append("Selected sources ONLY (in exact order): " + "; ".join(sel_lines or ["NONE"]))
+            hint_parts.append(
+                "IMPORTANT: scope_mode=selected — ALWAYS call news_research (if any Article is selected) "
+                "and/or document_retrieval (if any PDF is selected) BEFORE answering. Do NOT ask for company tickers or call financial_data."
             )
-            hint_parts.append(f"Selected sources ONLY: [{sel_summary or 'NONE'}]")
-            hint_parts.append("IMPORTANT: scope_mode=selected — ONLY use document_retrieval/news_research on selected sources; do NOT call financial_data.")
         elif uploaded_docs:
             up_summary = "; ".join(f"{d.get('filename')} (ticker={d.get('ticker') or 'N/A'}, doc_id={d.get('doc_id')})" for d in uploaded_docs[-5:])
             hint_parts.append(f"Session uploaded PDFs: [{up_summary}]")
@@ -362,20 +367,23 @@ def build_finsight_graph(
                     "pdf_page_number": d["pdf_page_number"],
                     "source_url": d["source_url"],
                     "similarity_score": d["similarity_score"],
-                    "text": d["text"][:600],
+                    "text": d["text"][:800] if state.get("scope_mode") == "selected" else d["text"][:600],
                 }
-                for d in _balance_document_evidence(doc_ev, limit=8)
+                for d in _balance_document_evidence(doc_ev, limit=10)
             ],
             "news_evidence": [
                 {
+                    "source_index": n.get("source_index"),
                     "title": n["title"],
                     "source_name": n["source_name"],
                     "published_at": n["published_at"],
                     "source_url": n["source_url"],
+                    "content_status": n.get("content_status"),
+                    "extraction_limitation": n.get("extraction_limitation"),
                     "evidence_type": n["evidence_type"],
-                    "snippet": n["snippet"][:400],
+                    "snippet": n["snippet"][:1800] if state.get("scope_mode") == "selected" else n["snippet"][:400],
                 }
-                for n in news_ev[:6]
+                for n in news_ev[:10]
             ],
             "source_references": source_refs,
         }

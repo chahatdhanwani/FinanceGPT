@@ -162,3 +162,24 @@ def test_audit_preserves_legitimate_trailing_dot_in_urls() -> None:
     res = audit_final_response("See [Stripe, LLC](https://en.wikipedia.org/wiki/Stripe,_Inc.).", state)
     assert res["citations_verified"] is True
     assert res["unmatched_urls"] == []
+
+
+def test_selected_sources_never_passes_without_retrieved_evidence() -> None:
+    from agents.verification import run_verification_node
+
+    state = {
+        "analysis_intent": "selected_sources_qa",
+        "scope_mode": "selected",
+        "selected_sources": [{"id": "news:GEN:1", "title": "Groww", "doc_type": "news_article"}],
+        "identified_companies": [],
+        "financial_data": {},
+        "calculated_metrics": {},
+        "document_evidence": [],
+        "news_evidence": [],
+        "source_references": [],
+        "tool_calls_log": [],
+        "retry_count": 2,
+    }
+    out = run_verification_node(state)
+    assert out["verification_status"]["passed"] is False
+    assert out["verification_status"]["status"] == "failed"

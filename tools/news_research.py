@@ -366,7 +366,8 @@ def run_news_research_tool(
 ) -> Dict[str, Any]:
     """Retrieve relevant financial news evidence with titles, dates, URLs, and fact/opinion tags."""
     if selected_only or article_ids is not None:
-        id_set = {str(aid) for aid in (article_ids or []) if aid}
+        id_list = [str(aid) for aid in (article_ids or []) if aid]
+        id_set = set(id_list)
         if not id_set:
             return {
                 "status": "no_articles",
@@ -374,8 +375,9 @@ def run_news_research_tool(
                 "message": "No news articles were selected in Selected sources only mode.",
             }
         all_local = _load_local_articles(None)
-        candidates = [a for a in all_local if a.get("id") in id_set]
-        if not candidates:
+        by_id = {a.get("id"): a for a in all_local if a.get("id") in id_set}
+        ordered_candidates = [by_id[aid] for aid in id_list if aid in by_id]
+        if not ordered_candidates:
             return {
                 "status": "no_articles",
                 "articles": [],
@@ -386,18 +388,15 @@ def run_news_research_tool(
             for tok in re.findall(r"[a-z0-9]{3,}", (query or "").lower())
             if tok not in {"the", "and", "for", "with", "what", "how", "why", "both", "these", "two"}
         }
-        scored_sel: List[Tuple[float, Dict[str, Any]]] = []
-        for art in candidates:
-            rel = _score_article_relevance(art, tokens, set())
-            scored_sel.append((rel, art))
-        scored_sel.sort(key=lambda x: x[0], reverse=True)
-        limit = max(max_results, len(candidates))
         results: List[Dict[str, Any]] = []
-        for rel, art in scored_sel[:limit]:
-            text = art.get("article_text") or art.get("rss_summary") or ""
-            snippet = text[:2000].strip()
+        for idx, art in enumerate(ordered_candidates, start=1):
+            rel = _score_article_relevance(art, tokens, set())
+            text = (art.get("article_text") or art.get("rss_summary") or "").strip()
+            c_status = art.get("content_status", "unknown")
+            snippet = text[:3500] if text else "Full article text could not be extracted (metadata only)."
             results.append(
                 {
+                    "source_index": idx,
                     "id": art.get("id", ""),
                     "ticker": art.get("ticker", ""),
                     "company_name": art.get("company_name", ""),
@@ -405,16 +404,17 @@ def run_news_research_tool(
                     "source_name": art.get("source_name", ""),
                     "source_url": art.get("source_url", ""),
                     "published_at": art.get("published_at", "unknown"),
-                    "content_status": art.get("content_status", "unknown"),
+                    "content_status": c_status,
                     "evidence_type": classify_fact_vs_opinion(art.get("title", "") + " " + snippet),
                     "relevance_score": round(rel, 2),
                     "snippet": snippet,
+                    "extraction_limitation": None if c_status == "full_text" and len(text) >= 200 else "Full article text unavailable; using extracted metadata/summary only.",
                 }
             )
         return {
             "status": "ok",
             "articles": results,
-            "guidance": "Use only these selected articles. Distinguish reported facts from commentary/opinion.",
+            "guidance": "Use only these selected articles in their listed order. Disclose extraction limitations if any article is metadata_only.",
         }
 
     target_tickers = {t.strip().upper() for t in (tickers or []) if t and t.strip()}

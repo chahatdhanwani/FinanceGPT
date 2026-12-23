@@ -124,10 +124,11 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
         checks.append({"check": "period_and_currency_alignment", "passed": True, "detail": "Periods and currencies compatible."})
 
     # 5. Citation traceability & RAG confidence check
+    is_scoped = state.get("scope_mode") == "selected" or bool(state.get("uploaded_only"))
     ref_ids = {r.get("id") for r in source_refs if r.get("id")}
     bad_docs = [
         d for d in doc_evidence
-        if d.get("similarity_score", 0.0) < settings.retrieval_confidence_threshold
+        if (not is_scoped and d.get("similarity_score", 0.0) < settings.retrieval_confidence_threshold)
         or (d.get("chunk_id") and d.get("chunk_id") not in ref_ids)
     ]
     if bad_docs:
@@ -136,10 +137,32 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
     else:
         checks.append({"check": "citation_traceability", "passed": True, "detail": f"Verified {len(source_refs)} source reference(s)."})
 
-    # 6. Out-of-scope / empty-evidence check:
-    # Do NOT force retries if document_retrieval or news_research already ran and legitimately returned empty.
+    # 6. Selected-source / out-of-scope / empty-evidence check:
     insufficient_evidence = False
-    if intent not in ("out_of_scope", "general_concept", "company_lookup") and identified and not (financial_data or doc_evidence or news_evidence):
+    selected_sources = state.get("selected_sources") or []
+    if state.get("scope_mode") == "selected" and selected_sources:
+        has_sel_articles = any(s.get("doc_type") == "news_article" for s in selected_sources)
+        has_sel_pdfs = any(s.get("doc_type") != "news_article" for s in selected_sources)
+        missing_tools = []
+        if has_sel_articles and not news_evidence:
+            if "news_research" in tool_names_ran:
+                insufficient_evidence = True
+            else:
+                missing_tools.append("news_research")
+        if has_sel_pdfs and not doc_evidence:
+            if "document_retrieval" in tool_names_ran:
+                insufficient_evidence = True
+            else:
+                missing_tools.append("document_retrieval")
+
+        if missing_tools:
+            checks.append({"check": "evidence_retrieved", "passed": False, "detail": f"Selected sources were not retrieved via {missing_tools}."})
+            retry_reasons.append(f"Retrieve the selected sources using {', '.join(missing_tools)} before answering.")
+        elif insufficient_evidence:
+            checks.append({"check": "evidence_retrieved", "passed": False, "detail": "Selected source retrieval returned no usable evidence."})
+        else:
+            checks.append({"check": "evidence_retrieved", "passed": True, "detail": "All selected source types retrieved."})
+    elif intent not in ("out_of_scope", "general_concept", "company_lookup") and identified and not (financial_data or doc_evidence or news_evidence):
         if "document_retrieval" in tool_names_ran or "news_research" in tool_names_ran:
             insufficient_evidence = True
             checks.append({"check": "evidence_retrieved", "passed": True, "detail": "Retrieval ran but found no matching evidence (insufficient evidence)."})
@@ -153,7 +176,7 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
         unresolved_flags.extend(errors)
 
     can_retry = bool(retry_reasons) and (retry_count < settings.max_retries)
-    passed = not bool(retry_reasons) and not bool(invalid_tickers) and not bool(calc_issues)
+    passed = not bool(retry_reasons) and not bool(invalid_tickers) and not bool(calc_issues) and not (state.get("scope_mode") == "selected" and insufficient_evidence)
     if insufficient_evidence:
         status_label = "insufficient_evidence"
     elif passed and not unresolved_flags:

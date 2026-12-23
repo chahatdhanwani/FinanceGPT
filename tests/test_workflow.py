@@ -254,6 +254,8 @@ def test_selected_source_mode_blocks_external_financial_data() -> None:
         [
             AIMessage(content="", tool_calls=[{"name": "financial_data", "args": {"tickers": ["AAPL"]}, "id": "c1"}]),
             AIMessage(content="Only selected sources allowed."),
+            AIMessage(content="Retry 1: no external financial data."),
+            AIMessage(content="Retry 2: no external financial data."),
             AIMessage(content="Selected sources only mode is active; external financial data was not fetched."),
         ]
     )
@@ -265,3 +267,68 @@ def test_selected_source_mode_blocks_external_financial_data() -> None:
     )
     assert result["financial_data"] == {}
     assert "Selected sources only mode is active" in result["final_response"]
+
+
+def test_selected_sources_generic_compare_both_and_intent() -> None:
+    tickers, intent, _ = extract_tickers_and_intent(
+        "explain the second article",
+        scope_mode="selected",
+        selected_sources=[
+            {"id": "news:GEN:1", "title": "Groww", "doc_type": "news_article"},
+            {"id": "news:GEN:2", "title": "Rafale", "doc_type": "news_article"},
+        ],
+    )
+    assert tickers == []
+    assert intent == "selected_sources_qa"
+
+    # Simulate LLM initially skipping news_research on "compare both and summarise",
+    # then verification forcing a retry that invokes news_research.
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(content="Please provide company tickers."),
+            AIMessage(content="", tool_calls=[{"name": "news_research", "args": {"query": "compare both and summarise"}, "id": "c1"}]),
+            AIMessage(content="Retrieved both articles."),
+            AIMessage(content="Article 1 covers Groww reaching 5 crore demat accounts; Article 2 covers the Rafale deal."),
+        ]
+    )
+    fake_articles = {
+        "status": "ok",
+        "articles": [
+            {
+                "source_index": 1,
+                "id": "news:GEN:36f202a6ef",
+                "title": "Groww crosses 5 crore demat accounts",
+                "source_name": "thehindubusinessline.com",
+                "source_url": "https://example.com/groww",
+                "published_at": "retrieved_2026-12-23",
+                "content_status": "full_text",
+                "evidence_type": "reported_fact",
+                "snippet": "Groww crossed 5 crore demat accounts.",
+            },
+            {
+                "source_index": 2,
+                "id": "news:GEN:0ee917dbcd",
+                "title": "India's Rs 3.25 lakh crore Rafale deal with France",
+                "source_name": "example.com",
+                "source_url": "https://example.com/rafale",
+                "published_at": "retrieved_2026-12-23",
+                "content_status": "full_text",
+                "evidence_type": "reported_fact",
+                "snippet": "India and France are nearing a Rs 3.25 lakh crore Rafale deal.",
+            },
+        ],
+    }
+    with patch("agents.orchestrator.run_news_research_tool", return_value=fake_articles):
+        result = run_finsight_query(
+            user_query="compare both and summarise",
+            scope_mode="selected",
+            selected_sources=[
+                {"id": "news:GEN:36f202a6ef", "title": "Groww", "doc_type": "news_article"},
+                {"id": "news:GEN:0ee917dbcd", "title": "Rafale", "doc_type": "news_article"},
+            ],
+            llm_factory=lambda: fake_llm,
+        )
+    assert result["retry_count"] == 1
+    assert result["verification_status"]["passed"] is True
+    assert len(result["news_evidence"]) == 2
+    assert len(result["source_references"]) == 2
