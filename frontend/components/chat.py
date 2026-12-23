@@ -13,10 +13,10 @@ from frontend.components.charts import build_comparison_chart
 
 
 EXAMPLE_QUERIES = [
-    "Compare Apple and Microsoft in terms of profitability in 5 lines.",
-    "Calculate Tesla's debt-to-equity ratio and show the calculation.",
-    "What are the top three business risks mentioned in NVIDIA's latest annual report?",
-    "Compare Apple and Microsoft based on financial performance, annual report risks and recent news.",
+    "Compare AAPL & MSFT margins",
+    "Calculate Tesla D/E ratio",
+    "NVIDIA top 10-K risks",
+    "AAPL & MSFT risks & news",
 ]
 
 
@@ -120,9 +120,9 @@ def render_research_chat(backend_url: str, gemini_configured: bool) -> None:
 
     selected_example = None
     if not st.session_state["chat_turns"]:
-        st.markdown('<div style="padding-top: 2.5rem; padding-bottom: 1rem;"></div>', unsafe_allow_html=True)
+        st.markdown('<div style="padding-top: 1.5rem; padding-bottom: 0.5rem;"></div>', unsafe_allow_html=True)
         st.markdown("### What would you like to research?")
-        st.caption("Ask about company financials, ratios, SEC 10-K disclosures, ingested news articles, or uploaded PDFs.")
+        st.caption("Ask about company financials, ratios, 10-K filings, ingested articles, or uploaded PDFs.")
         c1, c2 = st.columns(2)
         for i, ex in enumerate(EXAMPLE_QUERIES):
             col = c1 if i % 2 == 0 else c2

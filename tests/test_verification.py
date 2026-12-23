@@ -151,3 +151,14 @@ def test_audit_ignores_24_7_brand_and_general_concept() -> None:
     }
     brand_audit = audit_final_response("Per 24/7 Wall St., Apple sales grew (https://247wallst.com/a).", brand_state)
     assert brand_audit["numbers_verified"] is True
+
+
+def test_audit_preserves_legitimate_trailing_dot_in_urls() -> None:
+    state = {
+        "analysis_intent": "news",
+        "news_evidence": [{"title": "Stripe, LLC - Wikipedia", "snippet": "Stripe is a payments company."}],
+        "source_references": [{"id": "s1", "source_url": "https://en.wikipedia.org/wiki/Stripe,_Inc."}],
+    }
+    res = audit_final_response("See [Stripe, LLC](https://en.wikipedia.org/wiki/Stripe,_Inc.).", state)
+    assert res["citations_verified"] is True
+    assert res["unmatched_urls"] == []

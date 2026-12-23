@@ -209,38 +209,55 @@ async def upload_and_index_pdf(
 
     sha = hashlib.sha256(content).hexdigest()
     clean_ticker = ticker.strip().upper()
-    doc_id = f"upload:{clean_ticker or 'GEN'}:{sha[:12]}"
+    vs = FaissVectorStore()
+    existing_doc_id = vs.find_doc_by_sha256(sha)
+    doc_id = existing_doc_id or f"upload:{clean_ticker or 'GEN'}:{sha[:12]}"
 
-    try:
-        idx_res = index_pdf_document(
-            pdf_path=dest_path,
-            doc_id=doc_id,
-            ticker=clean_ticker,
-            company_name=company_name.strip() or (DEMO_COMPANIES[clean_ticker].name if clean_ticker in DEMO_COMPANIES else clean_ticker),
-            doc_type=doc_type.strip() or "uploaded_pdf",
-            reporting_period=reporting_period.strip() or "unknown",
-            title=safe_name,
-            source_url=f"local_upload://{safe_name}",
-            data_origin="live",
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    period_val = reporting_period.strip()
+    if not period_val or period_val.lower() == "unknown":
+        m_date = re.search(r"(\d{4}-\d{2}-\d{2})", safe_name)
+        period_val = m_date.group(1) if m_date else "Unknown"
 
-    upsert_manifest_entry(
-        {
-            "id": doc_id,
-            "company_name": company_name.strip() or clean_ticker or "Uploaded Document",
-            "ticker": clean_ticker,
-            "title": safe_name,
-            "source_url": f"local_upload://{safe_name}",
-            "reporting_period_or_date": reporting_period.strip() or "unknown",
-            "doc_type": doc_type.strip() or "uploaded_pdf",
-            "local_path": str(dest_path),
-            "sha256": sha,
-            "ingestion_status": "ingested",
-            "data_origin": "live",
+    if existing_doc_id:
+        idx_res = {
+            "doc_id": doc_id,
+            "status": "already_indexed",
+            "chunks_added": 0,
+            "total_chunks": vs.total_chunks,
         }
-    )
+    else:
+        try:
+            idx_res = index_pdf_document(
+                pdf_path=dest_path,
+                doc_id=doc_id,
+                ticker=clean_ticker,
+                company_name=company_name.strip() or (DEMO_COMPANIES[clean_ticker].name if clean_ticker in DEMO_COMPANIES else clean_ticker),
+                doc_type=doc_type.strip() or "uploaded_pdf",
+                reporting_period=period_val,
+                title=safe_name,
+                source_url=f"local_upload://{safe_name}",
+                data_origin="live",
+                vector_store=vs,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    if not existing_doc_id:
+        upsert_manifest_entry(
+            {
+                "id": doc_id,
+                "company_name": company_name.strip() or clean_ticker or "Uploaded Document",
+                "ticker": clean_ticker,
+                "title": safe_name,
+                "source_url": f"local_upload://{safe_name}",
+                "reporting_period_or_date": period_val,
+                "doc_type": doc_type.strip() or "uploaded_pdf",
+                "local_path": str(dest_path),
+                "sha256": sha,
+                "ingestion_status": "ingested",
+                "data_origin": "live",
+            }
+        )
     return {
         "status": "ok",
         "filename": safe_name,

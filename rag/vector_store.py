@@ -50,12 +50,20 @@ class FaissVectorStore:
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.meta_path)
 
+    def find_doc_by_sha256(self, sha256: str) -> Optional[str]:
+        for existing_id, existing_sha in self.indexed_docs.items():
+            if existing_sha == sha256:
+                return existing_id
+        return None
+
     def has_doc(self, doc_id: str, sha256: Optional[str] = None) -> bool:
-        if doc_id not in self.indexed_docs:
-            return False
-        if sha256 is not None:
-            return self.indexed_docs[doc_id] == sha256
-        return True
+        if doc_id in self.indexed_docs:
+            if sha256 is not None:
+                return self.indexed_docs[doc_id] == sha256
+            return True
+        if sha256 is not None and sha256 in self.indexed_docs.values():
+            return True
+        return False
 
     def add_chunks(
         self,

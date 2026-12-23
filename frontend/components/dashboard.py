@@ -1,4 +1,4 @@
-"""Companies financial overview page with searchable company/ticker selector."""
+"""Companies financial overview page with unified search and responsive layout."""
 
 from __future__ import annotations
 
@@ -14,37 +14,55 @@ from frontend.components.charts import (
 )
 
 
-def _fmt_big_currency(val: float | None, currency: str = "USD") -> str:
+def _fmt_compact_currency(val: float | None, currency: str = "USD") -> str:
     if val is None:
         return "N/A"
     if abs(val) >= 1e12:
-        return f"{currency} {val / 1e12:,.2f}T"
+        return f"{currency} {val / 1e12:,.1f}T"
     if abs(val) >= 1e9:
-        return f"{currency} {val / 1e9:,.2f}B"
+        return f"{currency} {val / 1e9:,.1f}B"
     if abs(val) >= 1e6:
-        return f"{currency} {val / 1e6:,.2f}M"
-    return f"{currency} {val:,.2f}"
+        return f"{currency} {val / 1e6:,.1f}M"
+    return f"{currency} {val:,.1f}"
+
+
+def _resolve_ticker_query(raw: str) -> str:
+    from agents.orchestrator import COMPANY_NAME_TO_TICKER
+
+    q = (raw or "").strip()
+    if not q:
+        return "AAPL"
+    q_up = q.upper()
+    if q_up in DEMO_COMPANIES:
+        return q_up
+    q_low = q.lower()
+    if q_low in COMPANY_NAME_TO_TICKER:
+        return COMPANY_NAME_TO_TICKER[q_low]
+    for tk, meta in DEMO_COMPANIES.items():
+        if q_low in meta.name.lower():
+            return tk
+    return q_up
 
 
 def render_company_dashboard(backend_url: str) -> None:
     st.markdown("### Companies")
-    st.caption("Search preloaded companies or enter any valid public ticker supported by yfinance.")
+    st.caption("Enter any company name or ticker symbol (preloaded or external via yfinance).")
 
-    col_sel, col_custom, col_btn = st.columns([2.5, 1.8, 0.9])
-    with col_sel:
-        selected_demo = st.selectbox(
-            "Search by company name or ticker",
-            options=list(DEMO_COMPANIES.keys()),
-            format_func=lambda t: f"{t} — {DEMO_COMPANIES[t].name} ({DEMO_COMPANIES[t].sector})",
+    c_in, c_btn = st.columns([4, 1])
+    with c_in:
+        raw_query = st.text_input(
+            "Company name or ticker",
+            value=st.session_state.get("company_search_query", "AAPL"),
+            placeholder="e.g., AAPL, Apple, MSFT, GOOGL, NVDA",
+            label_visibility="collapsed",
+            key="company_search_input",
         )
-    with col_custom:
-        custom_ticker = st.text_input("Or enter external ticker", placeholder="e.g., GOOGL, META, NFLX").strip().upper()
-    with col_btn:
-        st.write("")
-        st.write("")
+    with c_btn:
         load_clicked = st.button("Load", use_container_width=True, type="primary")
 
-    ticker = custom_ticker or selected_demo
+    ticker = _resolve_ticker_query(raw_query)
+    st.session_state["company_search_query"] = raw_query
+
     if f"overview_{ticker}" not in st.session_state or load_clicked:
         with st.spinner(f"Loading financial data for {ticker}..."):
             try:
@@ -73,24 +91,24 @@ def render_company_dashboard(backend_url: str) -> None:
 
     st.markdown(f"#### {prof.get('company_name', ticker)} ({ticker})")
     st.caption(
-        f"Sector: {prof.get('sector') or 'N/A'} | Industry: {prof.get('industry') or 'N/A'} | "
-        f"Exchange: {prof.get('exchange') or 'N/A'} | Reporting Period: {latest or 'N/A'} | "
-        f"Currency: {currency} | Data Source: yfinance"
+        f"Sector: {prof.get('sector') or 'N/A'} | Exchange: {prof.get('exchange') or 'N/A'} | "
+        f"Latest Period: {latest or 'N/A'} | Currency: {currency} | Source: yfinance"
     )
 
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Market Cap", _fmt_big_currency(prof.get("market_cap"), currency))
-    k2.metric("Revenue", _fmt_big_currency(latest_stmt.get("revenue"), currency))
-    k3.metric("Net Income", _fmt_big_currency(latest_stmt.get("net_income"), currency))
-    k4.metric("Current Ratio", latest_metrics.get("current_ratio", {}).get("formatted_value", "N/A"))
-    k5.metric("Debt / Equity", latest_metrics.get("debt_to_equity", {}).get("formatted_value", "N/A"))
-    k6.metric("Free Cash Flow", latest_metrics.get("free_cash_flow", {}).get("formatted_value", "N/A"))
+    # 2 rows of 3 KPIs so values and labels never truncate on narrow screens
+    r1c1, r1c2, r1c3 = st.columns(3)
+    r1c1.metric("Market Cap", _fmt_compact_currency(prof.get("market_cap"), currency))
+    r1c2.metric("Revenue", _fmt_compact_currency(latest_stmt.get("revenue"), currency))
+    r1c3.metric("Net Income", _fmt_compact_currency(latest_stmt.get("net_income"), currency))
 
-    c_left, c_right = st.columns(2)
-    with c_left:
-        st.plotly_chart(build_revenue_profit_chart(ticker, stmts, currency), use_container_width=True)
-    with c_right:
-        st.plotly_chart(build_margins_chart(ticker, calc.get("metrics_by_period", {})), use_container_width=True)
+    r2c1, r2c2, r2c3 = st.columns(3)
+    r2c1.metric("Current Ratio", latest_metrics.get("current_ratio", {}).get("formatted_value", "N/A"))
+    r2c2.metric("Debt / Equity", latest_metrics.get("debt_to_equity", {}).get("formatted_value", "N/A"))
+    r2c3.metric("Free Cash Flow", latest_metrics.get("free_cash_flow", {}).get("formatted_value", "N/A"))
+
+    # Stack charts vertically for clean readability across all viewport widths
+    st.plotly_chart(build_revenue_profit_chart(ticker, stmts, currency), use_container_width=True)
+    st.plotly_chart(build_margins_chart(ticker, calc.get("metrics_by_period", {})), use_container_width=True)
 
     if fin.get("price_history"):
         st.plotly_chart(
@@ -98,19 +116,18 @@ def render_company_dashboard(backend_url: str) -> None:
             use_container_width=True,
         )
 
-    st.markdown("#### Financial Ratios")
+    st.markdown(f"#### Financial Ratios ({latest or 'N/A'})")
     if latest_metrics:
-        rows = []
-        for m_key, m_obj in latest_metrics.items():
-            rows.append(
-                {
-                    "Metric": m_key.replace("_", " ").title(),
-                    "Value": m_obj.get("formatted_value", "N/A"),
-                    "Period": m_obj.get("period", latest),
-                    "Status": m_obj.get("status", ""),
-                    "Formula": m_obj.get("formula", ""),
-                }
-            )
+        rows = [
+            {
+                "Metric": m_key.replace("_", " ").title(),
+                "Value": m_obj.get("formatted_value", "N/A"),
+                "Period": m_obj.get("period", latest),
+                "Status": m_obj.get("status", ""),
+                "Formula": m_obj.get("formula", ""),
+            }
+            for m_key, m_obj in latest_metrics.items()
+        ]
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
     if stmts:
@@ -121,14 +138,14 @@ def render_company_dashboard(backend_url: str) -> None:
             stmt_rows.append(
                 {
                     "Period": period,
-                    "Revenue": _fmt_big_currency(row.get("revenue"), currency),
-                    "Gross Profit": _fmt_big_currency(row.get("gross_profit"), currency),
-                    "Operating Income": _fmt_big_currency(row.get("operating_income"), currency),
-                    "Net Income": _fmt_big_currency(row.get("net_income"), currency),
-                    "Total Assets": _fmt_big_currency(row.get("total_assets"), currency),
-                    "Total Debt": _fmt_big_currency(row.get("total_debt"), currency),
-                    "Cash Reserves": _fmt_big_currency(row.get("cash_and_equivalents"), currency),
-                    "Shareholder Equity": _fmt_big_currency(row.get("shareholder_equity"), currency),
+                    "Revenue": _fmt_compact_currency(row.get("revenue"), currency),
+                    "Gross Profit": _fmt_compact_currency(row.get("gross_profit"), currency),
+                    "Operating Income": _fmt_compact_currency(row.get("operating_income"), currency),
+                    "Net Income": _fmt_compact_currency(row.get("net_income"), currency),
+                    "Total Assets": _fmt_compact_currency(row.get("total_assets"), currency),
+                    "Total Debt": _fmt_compact_currency(row.get("total_debt"), currency),
+                    "Cash": _fmt_compact_currency(row.get("cash_and_equivalents"), currency),
+                    "Equity": _fmt_compact_currency(row.get("shareholder_equity"), currency),
                 }
             )
         st.dataframe(pd.DataFrame(stmt_rows), use_container_width=True, hide_index=True)

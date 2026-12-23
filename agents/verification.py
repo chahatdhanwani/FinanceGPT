@@ -257,8 +257,16 @@ def audit_final_response(response_text: str, state: Dict[str, Any]) -> Dict[str,
     refs = state.get("source_references") or []
     allowed_urls = {str(r.get("source_url", "")).rstrip("/") for r in refs if r.get("source_url")}
 
-    cited_urls = [u.rstrip(").,;:]`'\"") for u in re.findall(r"https?://[^\s<>\]\)`'\"]+", text)]
-    unmatched_urls = [u for u in cited_urls if u.rstrip("/") not in allowed_urls]
+    raw_urls = re.findall(r"https?://[^\s<>\]\)`'\"]+", text)
+    unmatched_urls = []
+    for raw_u in raw_urls:
+        cand = raw_u.rstrip(",;:]`'\"")
+        if cand.rstrip("/") in allowed_urls:
+            continue
+        cand_clean = cand.rstrip(").")
+        if cand_clean.rstrip("/") in allowed_urls:
+            continue
+        unmatched_urls.append(cand_clean)
 
     # Strip URLs, PDF filenames (e.g. AAPL_10-K_2026-09-26.pdf), 24/7 brand strings, ISO dates, and Month-Day dates
     cleaned_text = re.sub(r"https?://[^\s<>\]\)`'\"]+", " ", text)

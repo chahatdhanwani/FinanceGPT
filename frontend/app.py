@@ -24,18 +24,29 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Clean institutional light-grey / white / dark-navy styling (no gradients, no emojis)
+# Clean institutional white / light-grey / dark-navy styling; hide Streamlit chrome
 st.markdown(
     """
     <style>
+    #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDeployButton"], .stDeployButton {
+        visibility: hidden;
+        display: none;
+    }
     .block-container {
-        padding-top: 1.25rem;
-        padding-bottom: 2rem;
+        padding-top: 1.1rem;
+        padding-bottom: 1.5rem;
         max-width: 1120px;
     }
     section[data-testid="stSidebar"] {
         background-color: #F5F6F8;
         border-right: 1px solid #E2E8F0;
+    }
+    section[data-testid="stSidebar"] .block-container {
+        padding-top: 0.75rem;
+        padding-bottom: 1rem;
+    }
+    section[data-testid="stSidebar"] hr {
+        margin: 0.45rem 0;
     }
     h1, h2, h3, h4 {
         color: #0F172A;
@@ -43,20 +54,20 @@ st.markdown(
         letter-spacing: -0.01em;
     }
     [data-testid="stMetricValue"] {
-        font-size: 1.2rem;
+        font-size: 1.18rem;
         color: #0F172A;
         font-weight: 600;
     }
     .finsight-brand {
-        font-size: 1.35rem;
+        font-size: 1.25rem;
         font-weight: 700;
         color: #0F172A;
-        margin-bottom: 0.1rem;
+        line-height: 1.2;
     }
     .finsight-sub {
-        font-size: 0.8rem;
+        font-size: 0.76rem;
         color: #475569;
-        margin-bottom: 0.75rem;
+        margin-bottom: 0.45rem;
     }
     </style>
     """,
@@ -81,7 +92,7 @@ except Exception:
 with st.sidebar:
     # 1. FinSight branding
     st.markdown('<div class="finsight-brand">FinSight</div>', unsafe_allow_html=True)
-    st.markdown('<div class="finsight-sub">Financial Research Workspace</div>', unsafe_allow_html=True)
+    st.markdown('<div class="finsight-sub">Financial Research</div>', unsafe_allow_html=True)
 
     # 2. New chat button
     if st.button("New chat", use_container_width=True, type="primary"):
@@ -90,26 +101,33 @@ with st.sidebar:
         st.session_state["nav_page"] = "Research"
         st.rerun()
 
-    # 3. Navigation: Research, Companies, Sources
-    page = st.radio(
-        "Workspace",
-        options=["Research", "Companies", "Sources"],
-        index=["Research", "Companies", "Sources"].index(st.session_state.get("nav_page", "Research")),
-        label_visibility="collapsed",
-    )
-    st.session_state["nav_page"] = page
+    st.divider()
+
+    # 3. Clean highlighted navigation menu items (no radio buttons)
+    for nav_label in ("Research", "Companies", "Sources"):
+        is_active = st.session_state.get("nav_page", "Research") == nav_label
+        if st.button(
+            nav_label,
+            key=f"nav_{nav_label}",
+            use_container_width=True,
+            type="primary" if is_active else "secondary",
+        ):
+            st.session_state["nav_page"] = nav_label
+            st.rerun()
 
     st.divider()
 
-    # 4. Add news articles (multiline URL input + Process URLs button)
+    # 4. Add news articles (multiline URLs; ticker moved to Advanced options)
     st.markdown("**Add news articles**")
     urls_text = st.text_area(
         "Article URLs (one per line)",
         placeholder="https://example.com/article-1\nhttps://example.com/article-2",
-        height=88,
+        height=76,
         key="sidebar_news_urls",
+        label_visibility="collapsed",
     )
-    news_ticker = st.text_input("Ticker (optional)", placeholder="e.g., AAPL", key="sidebar_news_ticker").strip().upper()
+    with st.expander("Advanced options", expanded=False):
+        news_ticker = st.text_input("Ticker (optional)", placeholder="e.g., AAPL", key="sidebar_news_ticker").strip().upper()
     if st.button("Process URLs", use_container_width=True):
         url_lines = [u.strip() for u in (urls_text or "").splitlines() if u.strip()]
         if not url_lines:
@@ -117,7 +135,7 @@ with st.sidebar:
         else:
             sel_ids = list(st.session_state.get("selected_source_ids", []))
             for idx, u in enumerate(url_lines, start=1):
-                with st.spinner(f"Processing URL {idx}/{len(url_lines)}..."):
+                with st.spinner(f"Processing {idx}/{len(url_lines)}..."):
                     try:
                         resp = httpx.post(
                             f"{BACKEND_URL}/ingest/news",
@@ -145,8 +163,9 @@ with st.sidebar:
 
     # 5. PDF uploader supporting multiple files
     st.markdown("**Upload PDFs**")
-    up_files = st.file_uploader("Select PDF files", type=["pdf"], accept_multiple_files=True, key="sidebar_pdf_files")
-    pdf_ticker = st.text_input("PDF Ticker (optional)", placeholder="e.g., NFLX", key="sidebar_pdf_ticker").strip().upper()
+    up_files = st.file_uploader("Select PDF files", type=["pdf"], accept_multiple_files=True, key="sidebar_pdf_files", label_visibility="collapsed")
+    with st.expander("PDF options", expanded=False):
+        pdf_ticker = st.text_input("PDF Ticker (optional)", placeholder="e.g., NFLX", key="sidebar_pdf_ticker").strip().upper()
     if st.button("Upload PDFs", use_container_width=True):
         if not up_files:
             st.warning("Select one or more PDF files first.")
@@ -192,9 +211,9 @@ with st.sidebar:
     if not sessions:
         st.caption("No recent conversations.")
     else:
-        for sess in sessions[:8]:
+        for sess in sessions[:6]:
             sid = sess.get("session_id")
-            label = (sess.get("title") or "Untitled")[:36]
+            label = (sess.get("title") or "Untitled")[:34]
             if st.button(label, key=f"hist_{sid}", use_container_width=True):
                 try:
                     m_resp = httpx.get(f"{BACKEND_URL}/sessions/{sid}/messages", timeout=5.0)
@@ -215,6 +234,7 @@ with st.sidebar:
                 except Exception:
                     pass
 
+page = st.session_state.get("nav_page", "Research")
 if page == "Research":
     with st.container(key="page_research"):
         render_research_chat(

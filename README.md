@@ -37,6 +37,7 @@ flowchart LR
     U["User Query / PDF / URL"] --> FE["Streamlit Frontend<br/>(frontend/app.py)"]
     FE -- "HTTP + JSON" --> BE["FastAPI Backend<br/>(backend/routes.py)"]
     BE --> LG["LangGraph Orchestrator<br/>(agents/workflow.py)"]
+    LG -- "general_concept fast path" --> GEN["Final Response Synthesis"]
     subgraph Tools["Four Specialised Tools"]
         T1["financial_data<br/>(yfinance + SQLite Cache)"]
         T2["financial_calculator<br/>(Pandas / NumPy)"]
@@ -46,7 +47,7 @@ flowchart LR
     LG <--> Tools
     LG --> VER["Mandatory Verification Node<br/>(agents/verification.py)"]
     VER -- "Retry if failed &<br/>retries < MAX_RETRIES" --> LG
-    VER -- "Pass or retries exhausted" --> GEN["Final Response Synthesis"]
+    VER -- "Pass or retries exhausted" --> GEN
     GEN --> BE
     BE --> EXP["Backend Export<br/>(Markdown & ReportLab PDF)"]
     BE --> DB[("SQLite Store<br/>(data/finsight.db)")]
@@ -58,7 +59,8 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> parse_context
-    parse_context --> agent_reason
+    parse_context --> generate_response: general_concept (no tools/verification)
+    parse_context --> agent_reason: financial / RAG / news / scoped query
     agent_reason --> execute_tools: tool_calls requested (iter < 6)
     agent_reason --> verify: no tool calls needed
     execute_tools --> agent_reason
@@ -71,11 +73,11 @@ stateDiagram-v2
 
 ## Datasets & Manifest
 
-All **600** dataset entries are tracked in [`data/dataset_manifest.json`](data/dataset_manifest.json) with `data_origin: "live"` (no fabricated data):
+All **604** current dataset entries (**594** preloaded baseline entries plus user-ingested uploads/articles) are tracked in [`data/dataset_manifest.json`](data/dataset_manifest.json) with `data_origin: "live"` (no fabricated data):
 
 - **Structured Statements (`25` entries):** Retrieved live via `yfinance` for all `25` companies across 8 industries (last 3 annual periods).
-- **SEC EDGAR Form 10-K Filings (`69` PDFs, `40,006` chunks indexed in FAISS):** Downloaded from official SEC EDGAR (`3` filings each for `22` companies; `1` each for `JPM`, `BAC`, and `GS` because frequent `424B2` structured-note filings push older 10-Ks beyond the first 3 EDGAR submission archive pages). Original SEC URLs are preserved, and citations distinguish local converted PDF page numbers from original SEC filing pagination.
-- **Public Financial News (`500` unique articles, `20` per company):** Globally deduplicated across all `25` companies (`205` `full_text` extracted via `trafilatura`, `295` `metadata_only` Google News RSS entries; zero paywalls bypassed).
+- **SEC EDGAR Form 10-K Filings (`69` PDFs, `40,006` baseline chunks indexed in FAISS; `41,330` total including uploaded PDFs):** Downloaded from official SEC EDGAR (`3` filings each for `22` companies; `1` each for `JPM`, `BAC`, and `GS` because frequent `424B2` structured-note filings push older 10-Ks beyond the first 3 EDGAR submission archive pages). Original SEC URLs are preserved, and citations distinguish local converted PDF page numbers from original SEC filing pagination.
+- **Public Financial News (`500` curated articles across `25` companies, plus `8` user-ingested URLs):** Globally deduplicated across all `25` companies (`205` `full_text` extracted via `trafilatura`, `295` `metadata_only` Google News RSS entries; zero paywalls bypassed).
 
 Re-run dataset collection anytime with:
 
@@ -146,7 +148,7 @@ Open `http://localhost:8501` in your browser.
 
 ### Evaluation Results (Offline Scripted vs. Live Gemini — Reported Separately)
 
-1. **Post-Fix Live 15-Turn Browser UI Evaluation ([FINAL_EVALUATION_REPORT.md](file:///FINAL_EVALUATION_REPORT.md)):**
+1. **Post-Fix Live 15-Turn Browser UI Evaluation ([FINAL_EVALUATION_REPORT.md](FINAL_EVALUATION_REPORT.md)):**
    - *Setup:* Repeated the exact 15 live UI turns on `http://localhost:8501` using `gemini-3.5-flash-lite` (`\$0.00` free-tier cost) after P0/P1/P2 fixes (commit `d1838f0`).
    - **End-to-End Latency (15 turns):** Reduced from `305.9s` (`20.39s` avg) to **`155.5s` (`10.37s` avg)** (**-49.2%**). Conceptual queries dropped to **`1.26s`–`1.44s`** (`not_applicable`, 0 tools); simple financial queries to **`8.35s`–`9.11s`**; multi-tool research to **`9.45s`–`20.86s`**.
    - **Verbosity & Cost:** Response length reduced **`48,819 -> 13,982` chars** (**-71.4%**), tokens reduced **`199,601 -> 123,835`** (**-38.0%**), and wasted retries reduced **`3 -> 0`**.
