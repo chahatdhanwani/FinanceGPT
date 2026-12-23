@@ -13,11 +13,12 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# Local databases & rebuilt indices
+# Local databases, manifest & rebuilt indices
 data/*.db
 data/*.db-wal
 data/*.db-shm
 data/faiss_index/
+data/dataset_manifest.json
 
 # Downloaded large filings, user-uploaded PDFs & downloaded news article content (reproducible via scripts/collect_datasets.py)
 data/annual_reports/*.pdf

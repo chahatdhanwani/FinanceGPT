@@ -103,7 +103,7 @@ stateDiagram-v2
 
 ## Dataset Coverage & Reproducibility
 
-The repository tracks the dataset manifest (`data/dataset_manifest.json`) and evaluation query suite (`evaluation/test_queries.json`). Downloaded SEC Form 10-K PDFs, downloaded news article content (`data/news_articles/*.json`), user-uploaded PDFs, FAISS vector indexes, and SQLite databases are excluded from version control and generated locally.
+The repository tracks the evaluation query suite (`evaluation/test_queries.json`) and dataset collection script (`scripts/collect_datasets.py`). Downloaded SEC Form 10-K PDFs, downloaded news article content (`data/news_articles/*.json`), `data/dataset_manifest.json`, user-uploaded PDFs, FAISS vector indexes, and SQLite databases are excluded from version control and generated locally.
 
 - **25 Companies Across 8 Industries:** Technology (`AAPL`, `MSFT`, `NVDA`, `GOOGL`, `META`), Financial Services (`JPM`, `BAC`, `GS`, `V`), Healthcare (`JNJ`, `UNH`, `PFE`), Energy (`XOM`, `CVX`, `COP`), Automotive (`TSLA`, `F`), Retail (`AMZN`, `WMT`, `COST`), Consumer Goods (`PG`, `KO`), and Industrials (`CAT`, `BA`, `GE`).
 - **Reproducible Dataset Collection & Indexing:**
