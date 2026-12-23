@@ -161,6 +161,8 @@ def retrieve_documents(
     confidence_threshold: Optional[float] = None,
     vector_store: Optional[FaissVectorStore] = None,
     embedder: Optional[Embedder] = None,
+    doc_ids: Optional[List[str]] = None,
+    prefer_latest: bool = False,
 ) -> Dict[str, Any]:
     """Retrieve semantically relevant document chunks with confidence gating."""
     k = top_k or settings.retrieval_top_k
@@ -188,6 +190,8 @@ def retrieve_documents(
         ticker=ticker,
         doc_type=doc_type,
         reporting_period=reporting_period,
+        doc_ids=doc_ids,
+        prefer_latest=prefer_latest,
     )
 
     if not matches:

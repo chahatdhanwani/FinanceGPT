@@ -30,6 +30,19 @@ def render_ingestion_panel(backend_url: str) -> None:
                     if resp.status_code == 200:
                         res = resp.json()
                         st.success(f"Indexed `{res['filename']}` ({res.get('chunks_added', 0)} chunks; total index: {res.get('total_chunks', 0)}).")
+                        up_list = st.session_state.setdefault("uploaded_docs", [])
+                        if not any(d.get("doc_id") == res.get("doc_id") for d in up_list):
+                            up_list.append(
+                                {
+                                    "doc_id": res.get("doc_id"),
+                                    "filename": res.get("filename"),
+                                    "ticker": up_ticker,
+                                    "company_name": up_company,
+                                }
+                            )
+                        sel_ids = st.session_state.setdefault("selected_uploaded_doc_ids", [])
+                        if res.get("doc_id") and res["doc_id"] not in sel_ids:
+                            sel_ids.append(res["doc_id"])
                     else:
                         st.error(resp.json().get("detail", "PDF upload failed."))
 

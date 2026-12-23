@@ -16,6 +16,8 @@ class FinSightState(TypedDict, total=False):
     conversation_history: List[Dict[str, str]]
     identified_companies: List[str]
     analysis_intent: str
+    uploaded_docs: List[Dict[str, Any]]
+    uploaded_only: bool
 
     # LangGraph working message list for Gemini tool calling
     messages: Annotated[List[BaseMessage], add_messages]

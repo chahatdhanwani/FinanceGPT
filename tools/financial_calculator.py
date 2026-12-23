@@ -747,8 +747,10 @@ def run_financial_calculation_tool(
             "free_cash_flow",
             "debt_service_coverage",
         ]
-        if requested_metrics:
-            all_metric_names = [m for m in all_metric_names if m in set(requested_metrics)]
+        if normalized_req:
+            matched_names = [m for m in all_metric_names if m in normalized_req]
+            if matched_names:
+                all_metric_names = matched_names
 
         for m_name in all_metric_names:
             row: Dict[str, Any] = {"metric": m_name}

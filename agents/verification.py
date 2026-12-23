@@ -59,6 +59,28 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
     source_refs = state.get("source_references", []) or []
     retry_count = int(state.get("retry_count", 0))
     errors = list(state.get("errors", []) or [])
+    tool_names_ran = {t.get("tool") for t in (state.get("tool_calls_log") or [])}
+
+    if intent in ("general_concept", "out_of_scope") and not (financial_data or doc_evidence or news_evidence):
+        return {
+            "verification_status": {
+                "status": "not_applicable",
+                "passed": True,
+                "needs_retry": False,
+                "retry_guidance": "",
+                "checks": [
+                    {
+                        "check": "intent_scope",
+                        "passed": True,
+                        "detail": f"Verification not applicable for {intent} query (no external company data required).",
+                    }
+                ],
+                "unresolved_flags": [],
+                "checked_sources_count": 0,
+                "checked_news_count": 0,
+            },
+            "retry_count": retry_count,
+        }
 
     checks: List[Dict[str, Any]] = []
     unresolved_flags: List[str] = []
@@ -114,10 +136,16 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
     else:
         checks.append({"check": "citation_traceability", "passed": True, "detail": f"Verified {len(source_refs)} source reference(s)."})
 
-    # 6. Out-of-scope / empty-evidence check
-    if intent != "out_of_scope" and identified and not (financial_data or doc_evidence or news_evidence):
-        checks.append({"check": "evidence_retrieved", "passed": False, "detail": "No evidence retrieved for identified companies."})
-        retry_reasons.append(f"Retrieve data via `financial_data` or `document_retrieval` for {identified}.")
+    # 6. Out-of-scope / empty-evidence check:
+    # Do NOT force retries if document_retrieval or news_research already ran and legitimately returned empty.
+    insufficient_evidence = False
+    if intent not in ("out_of_scope", "general_concept", "company_lookup") and identified and not (financial_data or doc_evidence or news_evidence):
+        if "document_retrieval" in tool_names_ran or "news_research" in tool_names_ran:
+            insufficient_evidence = True
+            checks.append({"check": "evidence_retrieved", "passed": True, "detail": "Retrieval ran but found no matching evidence (insufficient evidence)."})
+        else:
+            checks.append({"check": "evidence_retrieved", "passed": False, "detail": "No evidence retrieved for identified companies."})
+            retry_reasons.append(f"Retrieve data via `financial_data` or `document_retrieval` for {identified}.")
     else:
         checks.append({"check": "evidence_retrieved", "passed": True, "detail": "Evidence check satisfied."})
 
@@ -126,8 +154,17 @@ def run_verification_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
     can_retry = bool(retry_reasons) and (retry_count < settings.max_retries)
     passed = not bool(retry_reasons) and not bool(invalid_tickers) and not bool(calc_issues)
+    if insufficient_evidence:
+        status_label = "insufficient_evidence"
+    elif passed and not unresolved_flags:
+        status_label = "passed"
+    elif passed:
+        status_label = "passed_with_caveats"
+    else:
+        status_label = "failed"
 
     verification_status = {
+        "status": status_label,
         "passed": passed,
         "needs_retry": can_retry,
         "retry_guidance": " ".join(retry_reasons) if can_retry else "",
@@ -201,15 +238,32 @@ def _collect_verified_numbers(state: Dict[str, Any]) -> Set[float]:
 def audit_final_response(response_text: str, state: Dict[str, Any]) -> Dict[str, Any]:
     """Check URLs and numerical figures in the final LLM response against verified tool outputs."""
     text = response_text or ""
+    intent = state.get("analysis_intent", "")
+    has_data = bool(
+        state.get("financial_data")
+        or state.get("calculated_metrics")
+        or state.get("document_evidence")
+        or state.get("news_evidence")
+    )
+    if intent in ("general_concept", "out_of_scope") and not has_data:
+        return {
+            "citations_verified": True,
+            "unmatched_urls": [],
+            "numbers_verified": True,
+            "unmatched_numbers": [],
+            "audit_status": "not_applicable",
+        }
+
     refs = state.get("source_references") or []
     allowed_urls = {str(r.get("source_url", "")).rstrip("/") for r in refs if r.get("source_url")}
 
     cited_urls = [u.rstrip(").,;:]`'\"") for u in re.findall(r"https?://[^\s<>\]\)`'\"]+", text)]
     unmatched_urls = [u for u in cited_urls if u.rstrip("/") not in allowed_urls]
 
-    # Strip URLs, PDF filenames (e.g. AAPL_10-K_2026-09-26.pdf), ISO dates, and Month-Day dates
+    # Strip URLs, PDF filenames (e.g. AAPL_10-K_2026-09-26.pdf), 24/7 brand strings, ISO dates, and Month-Day dates
     cleaned_text = re.sub(r"https?://[^\s<>\]\)`'\"]+", " ", text)
     cleaned_text = re.sub(r"\b[A-Za-z0-9_.-]+\.pdf\b", " ", cleaned_text, flags=re.IGNORECASE)
+    cleaned_text = re.sub(r"\b24\s*/\s*7\b", " ", cleaned_text)
     cleaned_text = re.sub(r"(?<![0-9])\d{4}-\d{2}-\d{2}(?![0-9])", " ", cleaned_text)
     cleaned_text = re.sub(
         r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{4})?\b",

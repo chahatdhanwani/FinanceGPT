@@ -19,7 +19,12 @@ SAMPLE_PROMPTS = [
 
 def _render_result_details(res: dict, backend_url: str, key_prefix: str) -> None:
     ver = res.get("verification_status", {}) or {}
-    if ver.get("passed"):
+    v_status = ver.get("status", "")
+    if v_status == "not_applicable":
+        st.info(f"Verification: NOT APPLICABLE (General conceptual query) | Duration: {res.get('duration_ms', 0):.0f} ms")
+    elif v_status == "insufficient_evidence":
+        st.warning(f"Verification: INSUFFICIENT EVIDENCE | Retries: {res.get('retry_count', 0)} | Duration: {res.get('duration_ms', 0):.0f} ms")
+    elif ver.get("passed"):
         st.success(f"Verification: PASSED | Retries: {res.get('retry_count', 0)} | Duration: {res.get('duration_ms', 0):.0f} ms")
     else:
         st.warning(f"Verification: PASSED WITH CAVEATS | Retries: {res.get('retry_count', 0)}")
@@ -90,6 +95,19 @@ def render_research_chat(backend_url: str, gemini_configured: bool) -> None:
     if "session_id" not in st.session_state:
         st.session_state["session_id"] = None
 
+    uploaded_docs = st.session_state.get("uploaded_docs", [])
+    if uploaded_docs:
+        doc_labels = {d["doc_id"]: f"{d['filename']} ({d.get('ticker') or 'General'})" for d in uploaded_docs if d.get("doc_id")}
+        selected_ids = st.multiselect(
+            "Session Uploaded PDFs (available for document Q&A)",
+            options=list(doc_labels.keys()),
+            default=st.session_state.get("selected_uploaded_doc_ids", list(doc_labels.keys())),
+            format_func=lambda k: doc_labels[k],
+            key="selected_uploaded_doc_ids",
+        )
+    else:
+        selected_ids = []
+
     cols = st.columns(len(SAMPLE_PROMPTS))
     selected_sample = None
     for i, sp in enumerate(SAMPLE_PROMPTS):
@@ -113,7 +131,11 @@ def render_research_chat(backend_url: str, gemini_configured: bool) -> None:
                 try:
                     resp = httpx.post(
                         f"{backend_url}/query",
-                        json={"query": query, "session_id": st.session_state.get("session_id")},
+                        json={
+                            "query": query,
+                            "session_id": st.session_state.get("session_id"),
+                            "uploaded_doc_ids": selected_ids or None,
+                        },
                         timeout=95.0,
                     )
                     if resp.status_code == 200:

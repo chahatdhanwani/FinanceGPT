@@ -116,3 +116,38 @@ def test_post_synthesis_audit_catches_ungrounded_numbers_and_urls() -> None:
     assert bad_audit["citations_verified"] is False
     assert bad_audit["numbers_verified"] is False
     assert "99.5" in bad_audit["unmatched_numbers"]
+
+
+def test_negative_rag_does_not_force_financial_data_retry() -> None:
+    st = {
+        "analysis_intent": "doc_qa",
+        "identified_companies": ["AAPL"],
+        "financial_data": {},
+        "calculated_metrics": {},
+        "document_evidence": [],
+        "news_evidence": [],
+        "source_references": [],
+        "tool_calls_log": [{"tool": "document_retrieval", "status": "ok"}],
+        "retry_count": 0,
+        "errors": [],
+    }
+    res = run_verification_node(st)
+    vs = res["verification_status"]
+    assert vs["status"] == "insufficient_evidence"
+    assert vs["needs_retry"] is False
+    assert res["retry_count"] == 0
+
+
+def test_audit_ignores_24_7_brand_and_general_concept() -> None:
+    gen_state = {"analysis_intent": "general_concept", "source_references": []}
+    gen_audit = audit_final_response("Hypothetical EBITDA example: $500,000 revenue - $300,000 costs = $200,000.", gen_state)
+    assert gen_audit["numbers_verified"] is True
+    assert gen_audit["audit_status"] == "not_applicable"
+
+    brand_state = {
+        "analysis_intent": "news",
+        "news_evidence": [{"title": "Apple Update", "snippet": "Sales grew."}],
+        "source_references": [{"id": "n1", "source_url": "https://247wallst.com/a"}],
+    }
+    brand_audit = audit_final_response("Per 24/7 Wall St., Apple sales grew (https://247wallst.com/a).", brand_state)
+    assert brand_audit["numbers_verified"] is True

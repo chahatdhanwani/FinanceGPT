@@ -84,6 +84,8 @@ class FaissVectorStore:
         ticker: Optional[str] = None,
         doc_type: Optional[str] = None,
         reporting_period: Optional[str] = None,
+        doc_ids: Optional[List[str]] = None,
+        prefer_latest: bool = False,
     ) -> List[Tuple[Dict[str, Any], float]]:
         """Search FAISS index with optional metadata pre/post-filtering."""
         if self.index is None or self.index.ntotal == 0:
@@ -95,19 +97,22 @@ class FaissVectorStore:
             query_vector = query_vector.astype(np.float32)
 
         # Retrieve a broader candidate pool when metadata filters are active
-        has_filter = any((ticker, doc_type, reporting_period))
-        candidate_k = min(self.index.ntotal, max(top_k * 12, 80) if has_filter else top_k)
+        has_filter = any((ticker, doc_type, reporting_period, doc_ids, prefer_latest))
+        candidate_k = min(self.index.ntotal, max(top_k * 20, 200) if has_filter else top_k)
 
         scores, indices = self.index.search(query_vector, candidate_k)
         norm_ticker = ticker.strip().upper() if ticker else None
         norm_type = doc_type.strip().lower() if doc_type else None
         norm_period = reporting_period.strip() if reporting_period else None
+        allowed_doc_ids = set(doc_ids) if doc_ids else None
 
         results: List[Tuple[Dict[str, Any], float]] = []
         for score, idx in zip(scores[0], indices[0]):
             if idx < 0 or idx >= len(self.chunks):
                 continue
             chunk = self.chunks[idx]
+            if allowed_doc_ids is not None and chunk.get("doc_id") not in allowed_doc_ids:
+                continue
             if norm_ticker and (chunk.get("ticker") or "").upper() != norm_ticker:
                 continue
             if norm_type and (chunk.get("doc_type") or "").lower() != norm_type:
@@ -115,9 +120,36 @@ class FaissVectorStore:
             if norm_period and norm_period not in (chunk.get("reporting_period") or ""):
                 continue
             results.append((chunk, float(score)))
-            if len(results) >= top_k:
+            if not prefer_latest and not allowed_doc_ids and len(results) >= top_k:
                 break
-        return results
+
+        if prefer_latest and results:
+            latest_period = max(
+                (c.get("reporting_period") or "" for c, _ in results),
+                default="",
+            )
+            if latest_period:
+                latest_only = [(c, s) for c, s in results if (c.get("reporting_period") or "") == latest_period]
+                if latest_only:
+                    results = latest_only
+
+        # If multiple doc_ids are explicitly requested (e.g. "compare both uploaded docs"),
+        # balance passages round-robin across doc_ids so one document never crowds out the other.
+        if allowed_doc_ids and len(allowed_doc_ids) > 1 and results:
+            by_doc: Dict[str, List[Tuple[Dict[str, Any], float]]] = {}
+            for item in results:
+                by_doc.setdefault(item[0]["doc_id"], []).append(item)
+            balanced: List[Tuple[Dict[str, Any], float]] = []
+            max_rounds = top_k
+            for r_idx in range(max_rounds):
+                for d_id in sorted(by_doc.keys()):
+                    if r_idx < len(by_doc[d_id]):
+                        balanced.append(by_doc[d_id][r_idx])
+                        if len(balanced) >= top_k:
+                            return balanced
+            return balanced[:top_k]
+
+        return results[:top_k]
 
     @property
     def total_chunks(self) -> int:

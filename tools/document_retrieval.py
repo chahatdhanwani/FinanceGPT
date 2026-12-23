@@ -6,7 +6,7 @@ and user-uploaded PDFs using the local PyMuPDF + SentenceTransformers + FAISS RA
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from rag.retriever import ensure_manifest_pdfs_indexed, retrieve_documents
 from rag.vector_store import FaissVectorStore
@@ -19,6 +19,8 @@ def run_document_retrieval_tool(
     reporting_period: Optional[str] = None,
     top_k: int = 5,
     auto_index_manifest: bool = True,
+    doc_ids: Optional[List[str]] = None,
+    prefer_latest: bool = False,
 ) -> Dict[str, Any]:
     """Search indexed financial PDFs and return grounded passages with page & source citations."""
     if not query or not query.strip():
@@ -40,4 +42,6 @@ def run_document_retrieval_tool(
         reporting_period=reporting_period,
         top_k=top_k,
         vector_store=store,
+        doc_ids=doc_ids,
+        prefer_latest=prefer_latest,
     )

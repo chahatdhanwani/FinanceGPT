@@ -354,8 +354,21 @@ def run_news_research_tool(
     tokens = {
         tok
         for tok in re.findall(r"[a-z0-9]{3,}", (query or "").lower())
-        if tok not in {"the", "and", "for", "with", "what", "how", "recent", "news", "about"}
+        if tok
+        not in {
+            "the", "and", "for", "with", "what", "how", "why", "recent", "news", "about",
+            "does", "make", "money", "company", "overview", "business", "model", "tell",
+            "revenue", "streams", "funding", "earnings", "financial", "latest",
+        }
     }
+
+    # Extract capitalized entity phrases (e.g. "Battery Smart", "Zerodha") when no ticker is targeted
+    entity_phrases = [
+        p.lower()
+        for p in re.findall(r"\b[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)*\b", query or "")
+        if p.lower() not in {"what", "how", "why", "tell", "about", "does", "india", "the", "and", "for", "explain"}
+        and len(p) >= 4
+    ]
 
     scored: List[Tuple[float, Dict[str, Any]]] = []
     seen_urls = set()
@@ -365,10 +378,22 @@ def run_news_research_tool(
             continue
         seen_urls.add(url)
         rel = _score_article_relevance(art, tokens, target_tickers)
+        if rel < 2.0:
+            continue
+        if not target_tickers and entity_phrases:
+            haystack = ((art.get("title") or "") + " " + (art.get("article_text") or "") + " " + (art.get("rss_summary") or "")).lower()
+            if not any(ent in haystack for ent in entity_phrases):
+                continue
         scored.append((rel, art))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     top_items = scored[:max_results]
+    if not top_items:
+        return {
+            "status": "no_articles",
+            "articles": [],
+            "message": "No relevant financial news articles matched the requested company/query.",
+        }
 
     results: List[Dict[str, Any]] = []
     for rel, art in top_items:

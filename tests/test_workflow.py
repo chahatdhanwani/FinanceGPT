@@ -6,7 +6,7 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 
 from agents.orchestrator import extract_tickers_and_intent
-from agents.workflow import run_finsight_query
+from agents.workflow import _balance_document_evidence, run_finsight_query
 
 
 class ScriptedFakeLLM:
@@ -159,19 +159,52 @@ def test_out_of_scope_query_skips_tools() -> None:
 
 
 def test_conversational_followup_ticker_carryover() -> None:
-    tickers, intent = extract_tickers_and_intent(
+    tickers, intent, _ = extract_tickers_and_intent(
         "How has its debt changed over the past three years?",
         prior_tickers=["MSFT"],
     )
     assert tickers == ["MSFT"]
     assert intent == "risk"
 
-    tickers2, intent2 = extract_tickers_and_intent(
+    tickers2, intent2, _ = extract_tickers_and_intent(
         "Compare that with Apple",
         prior_tickers=["MSFT"],
     )
     assert set(tickers2) == {"AAPL", "MSFT"}
     assert intent2 == "comparison"
+
+    # Unrelated conceptual question MUST NOT inherit prior MSFT ticker
+    tickers3, intent3, _ = extract_tickers_and_intent(
+        "What is compound interest?",
+        prior_tickers=["MSFT"],
+    )
+    assert tickers3 == []
+    assert intent3 == "general_concept"
+
+
+def test_general_concept_uses_fast_direct_path_without_tools() -> None:
+    fake_llm = ScriptedFakeLLM([AIMessage(content="Compound interest earns interest on both principal and prior interest.")])
+    result = run_finsight_query(
+        user_query="What is compound interest?",
+        prior_tickers=["MSFT"],
+        llm_factory=lambda: fake_llm,
+    )
+    assert result["analysis_intent"] == "general_concept"
+    assert result["identified_companies"] == []
+    assert result["tool_calls_log"] == []
+    assert result["verification_status"]["status"] == "not_applicable"
+    assert "Compound interest" in result["final_response"]
+
+
+def test_balance_document_evidence_across_companies() -> None:
+    docs = [
+        {"ticker": "AAPL", "chunk_id": f"a{i}"} for i in range(6)
+    ] + [
+        {"ticker": "MSFT", "chunk_id": f"m{i}"} for i in range(6)
+    ]
+    balanced = _balance_document_evidence(docs, limit=6)
+    assert len([d for d in balanced if d["ticker"] == "AAPL"]) == 3
+    assert len([d for d in balanced if d["ticker"] == "MSFT"]) == 3
 
 
 def test_bounded_post_synthesis_correction_pass() -> None:

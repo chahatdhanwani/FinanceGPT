@@ -23,7 +23,7 @@ from agents.orchestrator import (
     get_gemini_llm,
     invoke_with_backoff,
 )
-from agents.prompts import ORCHESTRATOR_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT
+from agents.prompts import CONCEPTUAL_SYSTEM_PROMPT, ORCHESTRATOR_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT
 from agents.state import FinSightState
 from agents.verification import audit_final_response, run_verification_node
 from config import settings
@@ -46,6 +46,24 @@ def _message_text(msg: Any) -> str:
     return str(content)
 
 
+def _balance_document_evidence(doc_ev: List[Dict[str, Any]], limit: int = 8) -> List[Dict[str, Any]]:
+    """Select passages round-robin across tickers/doc_ids so one company doesn't crowd out another."""
+    if len(doc_ev) <= limit:
+        return doc_ev
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for item in doc_ev:
+        key = item.get("ticker") or item.get("doc_id") or "other"
+        buckets.setdefault(key, []).append(item)
+    balanced: List[Dict[str, Any]] = []
+    for r_idx in range(limit):
+        for k in buckets:
+            if r_idx < len(buckets[k]):
+                balanced.append(buckets[k][r_idx])
+                if len(balanced) >= limit:
+                    return balanced
+    return balanced
+
+
 def build_finsight_graph(
     shared_ctx: Dict[str, Any],
     llm_factory: Optional[Callable[[], Any]] = None,
@@ -63,7 +81,14 @@ def build_finsight_graph(
         query = state.get("user_query", "")
         history = state.get("conversation_history", []) or []
         prior_tickers = state.get("identified_companies", []) or []
-        tickers, intent = extract_tickers_and_intent(query, prior_tickers=prior_tickers)
+        uploaded_docs = state.get("uploaded_docs", []) or []
+        if uploaded_docs:
+            shared_ctx["uploaded_docs"] = uploaded_docs
+        tickers, intent, uploaded_only = extract_tickers_and_intent(
+            query,
+            prior_tickers=prior_tickers,
+            has_uploaded_docs=bool(uploaded_docs),
+        )
 
         msgs: List[Any] = [SystemMessage(content=ORCHESTRATOR_SYSTEM_PROMPT)]
         # Bounded conversational window (last 6 messages)
@@ -75,14 +100,22 @@ def build_finsight_graph(
             elif role == "assistant":
                 msgs.append(AIMessage(content=content))
 
-        context_hint = ""
+        hint_parts: List[str] = []
         if tickers:
-            context_hint = f"\n[Detected tickers from query/session context: {', '.join(tickers)} | Intent: {intent}]"
+            hint_parts.append(f"Detected tickers: {', '.join(tickers)}")
+        hint_parts.append(f"Intent: {intent}")
+        if uploaded_docs:
+            up_summary = "; ".join(f"{d.get('filename')} (ticker={d.get('ticker') or 'N/A'}, doc_id={d.get('doc_id')})" for d in uploaded_docs[-5:])
+            hint_parts.append(f"Session uploaded PDFs: [{up_summary}]")
+        if uploaded_only:
+            hint_parts.append("IMPORTANT: User asked about uploaded documents — call `document_retrieval` with `uploaded_only=True`!")
+        context_hint = f"\n[{' | '.join(hint_parts)}]"
         msgs.append(HumanMessage(content=f"{query}{context_hint}"))
 
         return {
             "identified_companies": tickers,
             "analysis_intent": intent,
+            "uploaded_only": uploaded_only,
             "messages": msgs,
             "iteration_count": 0,
             "retry_count": 0,
@@ -196,12 +229,68 @@ def build_finsight_graph(
         return updates
 
     def generate_response_node(state: FinSightState) -> Dict[str, Any]:
+        intent = state.get("analysis_intent", "")
         ver_status = state.get("verification_status", {}) or {}
         fin_data = state.get("financial_data", {}) or {}
         calc_metrics = state.get("calculated_metrics", {}) or {}
         doc_ev = state.get("document_evidence", []) or []
         news_ev = state.get("news_evidence", []) or []
         source_refs = state.get("source_references", []) or []
+
+        # Fast direct-answer path for conceptual/general finance queries (no tools, no financial audit)
+        if intent == "general_concept" and not (fin_data or calc_metrics or doc_ev or news_ev):
+            llm = _get_llm()
+            response = invoke_with_backoff(
+                llm,
+                [
+                    SystemMessage(content=CONCEPTUAL_SYSTEM_PROMPT),
+                    HumanMessage(content=state.get("user_query", "")),
+                ],
+            )
+            final_text = _message_text(response)
+            tok = extract_token_usage(response)
+            ver_status = {
+                "status": "not_applicable",
+                "passed": True,
+                "needs_retry": False,
+                "checks": [
+                    {
+                        "check": "intent_scope",
+                        "passed": True,
+                        "detail": "General conceptual query; external financial verification not applicable.",
+                    }
+                ],
+                "unresolved_flags": [],
+                "checked_sources_count": 0,
+                "checked_news_count": 0,
+                "post_synthesis_audit": {
+                    "citations_verified": True,
+                    "unmatched_urls": [],
+                    "numbers_verified": True,
+                    "unmatched_numbers": [],
+                    "audit_status": "not_applicable",
+                },
+            }
+            return {
+                "final_response": final_text,
+                "verification_status": ver_status,
+                "structured_report": {
+                    "user_query": state.get("user_query", ""),
+                    "identified_companies": [],
+                    "analysis_intent": intent,
+                    "analysis_markdown": final_text,
+                    "verification_status": ver_status,
+                    "source_references": [],
+                    "tool_calls_log": [],
+                    "retry_count": 0,
+                },
+                "token_usage": {
+                    "input_tokens": tok["input_tokens"],
+                    "output_tokens": tok["output_tokens"],
+                    "estimated_cost_usd": estimate_cost_usd(tok["input_tokens"], tok["output_tokens"]),
+                    "model": settings.gemini_model,
+                },
+            }
 
         # Build compact grounded payload for final synthesis LLM
         compact_fin = {}
@@ -241,13 +330,14 @@ def build_finsight_graph(
             "document_evidence": [
                 {
                     "chunk_id": d["chunk_id"],
+                    "ticker": d.get("ticker", ""),
                     "document_name": d["document_name"],
                     "pdf_page_number": d["pdf_page_number"],
                     "source_url": d["source_url"],
                     "similarity_score": d["similarity_score"],
                     "text": d["text"][:600],
                 }
-                for d in doc_ev[:6]
+                for d in _balance_document_evidence(doc_ev, limit=8)
             ],
             "news_evidence": [
                 {
@@ -356,6 +446,15 @@ def build_finsight_graph(
             },
         }
 
+    def route_after_parse(state: FinSightState) -> str:
+        if (
+            state.get("analysis_intent") == "general_concept"
+            and not state.get("identified_companies")
+            and not state.get("uploaded_only")
+        ):
+            return "generate_response"
+        return "agent_reason"
+
     def route_after_agent(state: FinSightState) -> str:
         last_msg = state["messages"][-1]
         tool_calls = getattr(last_msg, "tool_calls", None) or []
@@ -378,7 +477,11 @@ def build_finsight_graph(
     graph.add_node("generate_response", generate_response_node)
 
     graph.add_edge(START, "parse_context")
-    graph.add_edge("parse_context", "agent_reason")
+    graph.add_conditional_edges(
+        "parse_context",
+        route_after_parse,
+        {"generate_response": "generate_response", "agent_reason": "agent_reason"},
+    )
     graph.add_conditional_edges(
         "agent_reason",
         route_after_agent,
@@ -400,6 +503,7 @@ def run_finsight_query(
     session_id: str = "default",
     conversation_history: Optional[List[Dict[str, str]]] = None,
     prior_tickers: Optional[List[str]] = None,
+    uploaded_docs: Optional[List[Dict[str, Any]]] = None,
     llm_factory: Optional[Callable[[], Any]] = None,
 ) -> Dict[str, Any]:
     """Execute one end-to-end FinSight LangGraph turn."""
@@ -411,6 +515,7 @@ def run_finsight_query(
         "user_query": user_query,
         "conversation_history": conversation_history or [],
         "identified_companies": prior_tickers or [],
+        "uploaded_docs": uploaded_docs or [],
     }
     final_state = app.invoke(initial_state)
     final_state["duration_ms"] = round((time.perf_counter() - t0) * 1000, 1)

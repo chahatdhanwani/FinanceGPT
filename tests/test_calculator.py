@@ -156,3 +156,16 @@ def test_bank_marks_unclassified_ratios_not_applicable() -> None:
     assert m["current_ratio"]["status"] == "not_applicable"
     assert m["gross_profit_margin"]["status"] == "not_applicable"
     assert m["debt_to_equity"]["status"] == "warning"  # carries bank leverage limitation note
+
+
+def test_comparison_table_respects_metric_aliases() -> None:
+    a = _sample_company(ticker="AAPL")
+    b = _sample_company(ticker="MSFT")
+    out = run_financial_calculation_tool(
+        {"AAPL": a, "MSFT": b},
+        requested_metrics=["gross_margin", "operating_margin", "net_profit_margin"],
+    )
+    table_metrics = [r["metric"] for r in out["comparison_table"]]
+    assert "gross_profit_margin" in table_metrics
+    assert "operating_profit_margin" in table_metrics
+    assert "net_profit_margin" in table_metrics

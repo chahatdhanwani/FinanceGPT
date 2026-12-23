@@ -48,3 +48,14 @@ def test_local_news_corpus_search() -> None:
     assert first["source_url"].startswith("http")
     assert first["title"]
     assert first["evidence_type"] in ("reported_fact", "commentary_or_opinion")
+
+
+def test_unrelated_company_returns_no_articles() -> None:
+    res = run_news_research_tool(
+        query="Battery Smart India battery swapping network",
+        tickers=None,
+        max_results=5,
+        discover_live=False,
+    )
+    assert res["status"] == "no_articles"
+    assert res["articles"] == []

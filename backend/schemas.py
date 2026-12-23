@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 class QueryRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
     session_id: Optional[str] = None
+    uploaded_doc_ids: Optional[List[str]] = None
 
 
 class QueryResponse(BaseModel):

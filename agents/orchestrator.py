@@ -195,14 +195,25 @@ def build_agent_tools(shared_ctx: Dict[str, Any]):
         doc_type: Optional[str] = None,
         reporting_period: Optional[str] = None,
         top_k: int = 5,
+        uploaded_only: bool = False,
+        prefer_latest: bool = False,
     ) -> str:
         """Search ingested Form 10-K filings and uploaded PDFs for relevant disclosures with page and source citations."""
+        session_doc_ids = None
+        if uploaded_only:
+            doc_type = "uploaded_pdf"
+            up_docs = shared_ctx.get("uploaded_docs") or []
+            if up_docs:
+                session_doc_ids = [d["doc_id"] for d in up_docs if d.get("doc_id")]
+
         res = run_document_retrieval_tool(
             query=query,
             ticker=ticker,
             doc_type=doc_type,
             reporting_period=reporting_period,
             top_k=top_k,
+            doc_ids=session_doc_ids,
+            prefer_latest=prefer_latest,
         )
         passages = res.get("passages", [])
         existing_docs = shared_ctx.setdefault("document_evidence", [])
@@ -318,8 +329,9 @@ NON_TICKER_WORDS = {
 def extract_tickers_and_intent(
     query: str,
     prior_tickers: Optional[List[str]] = None,
-) -> tuple[List[str], str]:
-    """Deterministically extract company tickers and high-level analysis intent."""
+    has_uploaded_docs: bool = False,
+) -> tuple[List[str], str, bool]:
+    """Deterministically extract company tickers, analysis intent, and upload scoping."""
     q_low = (query or "").lower()
     found: List[str] = []
 
@@ -331,10 +343,49 @@ def extract_tickers_and_intent(
         if tok not in NON_TICKER_WORDS and tok not in found:
             found.append(tok)
 
-    # Carry forward conversational tickers on follow-up queries ("its debt", "compare that with Apple")
-    if prior_tickers:
-        followup_cues = ("its ", "their ", "that ", "those ", "same company", "previous", "compare that", "compare it")
-        if not found or any(cue in q_low for cue in followup_cues):
+    uploaded_only = has_uploaded_docs and any(
+        cue in q_low
+        for cue in (
+            "uploaded",
+            "just uploaded",
+            "these two documents",
+            "these documents",
+            "both documents",
+            "the two documents",
+        )
+    )
+
+    # Detect general/conceptual finance questions BEFORE carrying over prior_tickers
+    conceptual_cues = (
+        "what is ",
+        "what are ",
+        "explain ",
+        "define ",
+        "difference between",
+        "meaning of ",
+        "how does compound",
+    )
+    is_conceptual_phrasing = any(q_low.strip().startswith(c) or c in q_low for c in conceptual_cues)
+    has_followup_pronoun = any(
+        re.search(pat, q_low)
+        for pat in (
+            r"\bits\b",
+            r"\btheir\b",
+            r"\bthat company\b",
+            r"\bthis company\b",
+            r"\bboth companies\b",
+            r"\bcompare that\b",
+            r"\bcompare it\b",
+            r"\bdoes it\b",
+            r"\bhas it\b",
+            r"\bis it\b",
+        )
+    )
+
+    # Only carry forward prior_tickers for genuine follow-ups (pronouns/explicit follow-up cues),
+    # NEVER for independent conceptual questions like "What is compound interest?"
+    if prior_tickers and not uploaded_only:
+        if has_followup_pronoun or (found and any(cue in q_low for cue in ("compare that", "compare it", "versus", " vs "))):
             for pt in prior_tickers:
                 if pt not in found:
                     found.append(pt)
@@ -342,6 +393,14 @@ def extract_tickers_and_intent(
     # Intent classification
     if any(w in q_low for w in ("recipe", "weather", "capital of", "poem", "joke", "medical", "diagnose", "bypass paywall")):
         intent = "out_of_scope"
+    elif uploaded_only:
+        intent = "doc_qa"
+    elif not found and not has_followup_pronoun and is_conceptual_phrasing:
+        # Check if user is asking about a specific unknown company (e.g. "How does Zerodha make money?", "Tell me about Battery Smart")
+        if any(w in q_low for w in ("tell me about ", "make money", "business model", "revenue model")):
+            intent = "company_lookup"
+        else:
+            intent = "general_concept"
     elif len(found) >= 2 or any(w in q_low for w in ("compare", "comparison", "versus", " vs ")):
         intent = "comparison"
     elif any(w in q_low for w in ("risk", "liquidity", "coverage", "bankrupt", "solvency", "debt changed", "debt risk")):
@@ -350,9 +409,11 @@ def extract_tickers_and_intent(
         intent = "doc_qa"
     elif any(w in q_low for w in ("news", "headline", "lawsuit", "acquisition", "recent development", "ceo")):
         intent = "news"
-    elif any(w in q_low for w in ("margin", "ratio", "roe", "roa", "fcf", "free cash flow", "growth", "dscr", "current ratio")):
+    elif any(w in q_low for w in ("margin", "ratio", "roe", "roa", "fcf", "free cash flow", "growth", "dscr", "current ratio", "debt")):
         intent = "ratio"
+    elif not found and any(w in q_low for w in ("tell me about ", "make money")):
+        intent = "company_lookup"
     else:
         intent = "financial_analysis"
 
-    return found, intent
+    return found, intent, uploaded_only

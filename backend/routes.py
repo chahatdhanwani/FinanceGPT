@@ -83,12 +83,31 @@ def execute_agent_query(req: QueryRequest) -> QueryResponse:
     history = store.get_messages(sid, limit=10)
     prior_tickers = session.get("last_tickers", [])
 
+    # Resolve uploaded PDF metadata from manifest (selected IDs or any uploaded_pdf entries)
+    manifest_entries = load_manifest().get("entries", [])
+    all_uploads = [
+        {
+            "doc_id": e.get("id"),
+            "filename": e.get("title"),
+            "ticker": e.get("ticker", ""),
+            "company_name": e.get("company_name", ""),
+        }
+        for e in manifest_entries
+        if e.get("doc_type") == "uploaded_pdf"
+    ]
+    if req.uploaded_doc_ids:
+        sel = set(req.uploaded_doc_ids)
+        uploaded_docs = [u for u in all_uploads if u.get("doc_id") in sel]
+    else:
+        uploaded_docs = all_uploads
+
     try:
         result = run_finsight_query(
             user_query=req.query,
             session_id=sid,
             conversation_history=history,
             prior_tickers=prior_tickers,
+            uploaded_docs=uploaded_docs,
         )
     except Exception as exc:
         logger.exception("Agent query execution failed")
