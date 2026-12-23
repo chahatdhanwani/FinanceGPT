@@ -135,29 +135,28 @@ Open `http://localhost:8501` in your browser.
 
 ### Automated Test Suite (`pytest`)
 
-- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **36 passed, 0 failed** (covers all 11 calculations, bank `not_applicable` handling, RAG chunking/filtering/confidence & lexical gating, SSRF blocking, verification retries, post-synthesis audit & bounded correction, LangGraph workflow, and FastAPI endpoints/exports).
+- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **42 passed, 0 failed** (covers all 11 calculations, metric alias filtering, bank `not_applicable` handling, RAG chunking/filtering/confidence/lexical gating & `doc_ids`/`prefer_latest` scoping, SSRF blocking & news relevance filtering, intent-aware verification, post-synthesis audit & bounded correction, LangGraph fast conceptual path, and FastAPI endpoints/exports).
 - **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **2 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling).
 
 ### Evaluation Results (Offline Scripted vs. Live Gemini — Reported Separately)
 
-1. **Expanded Scripted Offline Benchmark (`evaluation/evaluate.py --mode offline`, 50 queries across all 8 industries):**
-   - *Setup:* Uses deterministic scripted tool selection (`OfflineEvalLLM`) paired with the **real** local FAISS RAG index (`40,006` chunks), **real** `500`-article local news corpus, **real** Pandas/NumPy calculator, and **real** verification node.
+1. **Post-Fix Live 15-Turn Browser UI Evaluation ([FINAL_EVALUATION_REPORT.md](file:///FINAL_EVALUATION_REPORT.md)):**
+   - *Setup:* Repeated the exact 15 live UI turns on `http://localhost:8501` using `gemini-3.5-flash-lite` (`\$0.00` free-tier cost) after P0/P1/P2 fixes (commit `d1838f0`).
+   - **End-to-End Latency (15 turns):** Reduced from `305.9s` (`20.39s` avg) to **`155.5s` (`10.37s` avg)** (**-49.2%**). Conceptual queries dropped to **`1.26s`–`1.44s`** (`not_applicable`, 0 tools); simple financial queries to **`8.35s`–`9.11s`**; multi-tool research to **`9.45s`–`20.86s`**.
+   - **Verbosity & Cost:** Response length reduced **`48,819 -> 13,982` chars** (**-71.4%**), tokens reduced **`199,601 -> 123,835`** (**-38.0%**), and wasted retries reduced **`3 -> 0`**.
+   - **Functional Fixes Verified:** Session-scoped PDF uploads (`NFLX` + `ABNB`, `uploaded_only=True`), out-of-KB news filtering (`0` unrelated articles for Battery Smart / Zerodha), memory isolation (`What is compound interest?` dropped `MSFT`), and `insufficient_evidence` handling on fictional Mars mining (`5.07s`, `0` retries).
+
+2. **Expanded Scripted Offline Benchmark (`evaluation/evaluate.py --mode offline`, 50 queries across all 8 industries):**
+   - *Setup:* Uses deterministic scripted tool selection (`OfflineEvalLLM`) paired with the **real** local FAISS RAG index (`40,006` baseline chunks, `40,668` with uploads), **real** `500`-article local news corpus, **real** Pandas/NumPy calculator, and **real** verification node.
    - **Task Completion Rate:** **`98.0%` (`49/50`)** *(honest miss: `Q49` fictional JPM cryptocurrency query matched `"cryptocurrency"` in JPM's real 10-K)*
    - **Tool Selection Accuracy:** **`100.0%` (`50/50`)**
    - **Citation Correctness Rate:** **`100.0%` (`50/50`)**
    - **Verification Alignment Rate:** **`96.0%` (`48/50`)**
    - **Average Latency / Cost:** **`261.8 ms`** | **`\$0.00`**
 
-2. **Live Cross-Industry Gemini Suite (`evaluation/results/eval_live_cross_industry.json`, 6 queries on `gemini-3.5-flash-lite`):**
+3. **Live Cross-Industry Gemini Suite (`evaluation/results/eval_live_cross_industry.json`, 6 queries on `gemini-3.5-flash-lite`):**
    - *Setup:* Tested `Q33` (`AAPL` vs `JPM`), `Q34` (`XOM` vs `CVX`), `Q38` (`BAC` bank ratios), `Q41` (`JPM` 10-K), `Q43` (`PFE` 10-K), and `Q47` (`JNJ`/`UNH` news).
    - **Tool Selection / Pre-Verification / Citation Audit / Numerical Audit:** **`100.0%` (`6/6`)** across all four metrics (`unmatched=[]`, `\$0.00` cost).
-
-3. **Earlier 20-Query Live Baseline & 7-Query Bounded-Correction Re-Check (`gemini-3.5-flash-lite`):**
-   - 20-query live run (`Q01`–`Q20`): `100%` task completion (`20/20`), `100%` tool selection, `100%` citation audit, `65.0%` (`13/20`) initial numerical audit (`31.6s` avg latency, `\$0.00` free-tier cost).
-   - After adding `abs(f)` outflow matching and bounded 1-pass correction (`eval_live_recheck_7queries.json`), **`6/7`** re-evaluated queries passed `numbers_verified=True` (raising combined standing to **`19/20` = `95.0%`**; `Q18` flagged remaining filtered figures via verification notice).
-
-3. **Live Browser E2E Test (`http://localhost:8501`):**
-   - Tested Research Chat (`Compare Apple and Microsoft...`), verified `Verification: PASSED | Retries: 0 | Duration: 12338 ms`, interactive Plotly comparison chart, populated `Agent Execution Trace` (`9,937` in / `2,253` out tokens), `Source Citations`, and `finsight_report.md` / PDF export.
 
 ---
 
