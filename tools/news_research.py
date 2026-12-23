@@ -139,6 +139,37 @@ def _save_ingested_article(record: Dict[str, Any]) -> Path:
     return ingested_path
 
 
+def remove_ingested_article(article_id: str) -> bool:
+    """Remove a user-ingested article by ID from `ingested_urls.json`."""
+    ingested_path = settings.news_articles_dir / "ingested_urls.json"
+    if not ingested_path.exists():
+        return False
+    try:
+        existing = json.loads(ingested_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    filtered = [a for a in existing if a.get("id") != article_id]
+    if len(filtered) == len(existing):
+        return False
+    ingested_path.write_text(json.dumps(filtered, indent=2, ensure_ascii=False), encoding="utf-8")
+    return True
+
+
+def _find_existing_ingested_url(url: str) -> Optional[Dict[str, Any]]:
+    ingested_path = settings.news_articles_dir / "ingested_urls.json"
+    if not ingested_path.exists():
+        return None
+    norm = url.strip().rstrip("/")
+    try:
+        existing = json.loads(ingested_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    for item in existing:
+        if str(item.get("source_url", "")).strip().rstrip("/") == norm:
+            return item
+    return None
+
+
 def ingest_news_url(
     url: str,
     ticker: Optional[str] = None,
@@ -148,6 +179,10 @@ def ingest_news_url(
     safe, reason = is_safe_public_url(url)
     if not safe:
         return {"status": "blocked", "error": reason, "source_url": url}
+
+    existing_art = _find_existing_ingested_url(url)
+    if existing_art:
+        return {"status": "duplicate", "reused": True, "article": existing_art}
 
     clean_ticker = (ticker or "").strip().upper()
     resolved_company = company_name or (DEMO_COMPANIES[clean_ticker].name if clean_ticker in DEMO_COMPANIES else clean_ticker or "General")
@@ -326,8 +361,62 @@ def run_news_research_tool(
     tickers: Optional[Sequence[str]] = None,
     max_results: int = 5,
     discover_live: bool = False,
+    article_ids: Optional[Sequence[str]] = None,
+    selected_only: bool = False,
 ) -> Dict[str, Any]:
     """Retrieve relevant financial news evidence with titles, dates, URLs, and fact/opinion tags."""
+    if selected_only or article_ids is not None:
+        id_set = {str(aid) for aid in (article_ids or []) if aid}
+        if not id_set:
+            return {
+                "status": "no_articles",
+                "articles": [],
+                "message": "No news articles were selected in Selected sources only mode.",
+            }
+        all_local = _load_local_articles(None)
+        candidates = [a for a in all_local if a.get("id") in id_set]
+        if not candidates:
+            return {
+                "status": "no_articles",
+                "articles": [],
+                "message": "Selected news articles were not found in local storage.",
+            }
+        tokens = {
+            tok
+            for tok in re.findall(r"[a-z0-9]{3,}", (query or "").lower())
+            if tok not in {"the", "and", "for", "with", "what", "how", "why", "both", "these", "two"}
+        }
+        scored_sel: List[Tuple[float, Dict[str, Any]]] = []
+        for art in candidates:
+            rel = _score_article_relevance(art, tokens, set())
+            scored_sel.append((rel, art))
+        scored_sel.sort(key=lambda x: x[0], reverse=True)
+        limit = max(max_results, len(candidates))
+        results: List[Dict[str, Any]] = []
+        for rel, art in scored_sel[:limit]:
+            text = art.get("article_text") or art.get("rss_summary") or ""
+            snippet = text[:2000].strip()
+            results.append(
+                {
+                    "id": art.get("id", ""),
+                    "ticker": art.get("ticker", ""),
+                    "company_name": art.get("company_name", ""),
+                    "title": art.get("title", ""),
+                    "source_name": art.get("source_name", ""),
+                    "source_url": art.get("source_url", ""),
+                    "published_at": art.get("published_at", "unknown"),
+                    "content_status": art.get("content_status", "unknown"),
+                    "evidence_type": classify_fact_vs_opinion(art.get("title", "") + " " + snippet),
+                    "relevance_score": round(rel, 2),
+                    "snippet": snippet,
+                }
+            )
+        return {
+            "status": "ok",
+            "articles": results,
+            "guidance": "Use only these selected articles. Distinguish reported facts from commentary/opinion.",
+        }
+
     target_tickers = {t.strip().upper() for t in (tickers or []) if t and t.strip()}
     candidates = _load_local_articles(list(target_tickers) if target_tickers else None)
 

@@ -368,3 +368,15 @@ def upsert_manifest_entry(entry: Dict[str, Any], path: Optional[Path] = None) ->
     manifest["entries"] = entries
     save_manifest(manifest, path)
     return entry
+
+
+def remove_manifest_entry(entry_id: str, path: Optional[Path] = None) -> bool:
+    """Remove an entry keyed by `id` from `dataset_manifest.json`."""
+    manifest = load_manifest(path)
+    entries = manifest.get("entries", [])
+    filtered = [e for e in entries if e.get("id") != entry_id]
+    if len(filtered) == len(entries):
+        return False
+    manifest["entries"] = filtered
+    save_manifest(manifest, path)
+    return True

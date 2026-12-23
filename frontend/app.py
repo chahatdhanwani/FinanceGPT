@@ -1,4 +1,4 @@
-"""Main Streamlit application for FinSight."""
+"""Main Streamlit application for FinSight — clean institutional research workspace."""
 
 from __future__ import annotations
 
@@ -16,22 +16,48 @@ import streamlit as st
 from config import settings
 from frontend.components.chat import render_research_chat
 from frontend.components.dashboard import render_company_dashboard
-from frontend.components.ingestion import render_ingestion_panel
+from frontend.components.sources import render_sources_page
 
 st.set_page_config(
-    page_title="FinSight — Agentic Financial Research",
-    page_icon="📊",
+    page_title="FinSight",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Clean fintech styling
+# Clean institutional light-grey / white / dark-navy styling (no gradients, no emojis)
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
-    h1, h2, h3 { color: #0F172A; font-weight: 700; }
-    [data-testid="stMetricValue"] { font-size: 1.35rem; color: #1E3A8A; }
+    .block-container {
+        padding-top: 1.25rem;
+        padding-bottom: 2rem;
+        max-width: 1120px;
+    }
+    section[data-testid="stSidebar"] {
+        background-color: #F5F6F8;
+        border-right: 1px solid #E2E8F0;
+    }
+    h1, h2, h3, h4 {
+        color: #0F172A;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+    }
+    [data-testid="stMetricValue"] {
+        font-size: 1.2rem;
+        color: #0F172A;
+        font-weight: 600;
+    }
+    .finsight-brand {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #0F172A;
+        margin-bottom: 0.1rem;
+    }
+    .finsight-sub {
+        font-size: 0.8rem;
+        color: #475569;
+        margin-bottom: 0.75rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -39,47 +65,165 @@ st.markdown(
 
 BACKEND_URL = os.getenv("BACKEND_URL", settings.backend_url)
 
-with st.sidebar:
-    st.title("📊 FinSight")
-    st.caption("Agentic Financial Research & Analysis Platform")
+if "nav_page" not in st.session_state:
+    st.session_state["nav_page"] = "Research"
+if "selected_source_ids" not in st.session_state:
+    st.session_state["selected_source_ids"] = []
 
-    page = st.radio(
-        "Navigation",
-        options=["Research Chat", "Company Overview", "Data & Ingestion"],
-        index=0,
-    )
-
-    st.divider()
+health_data = None
+try:
+    r = httpx.get(f"{BACKEND_URL}/health", timeout=4.0)
+    if r.status_code == 200:
+        health_data = r.json()
+except Exception:
     health_data = None
-    try:
-        r = httpx.get(f"{BACKEND_URL}/health", timeout=4.0)
-        if r.status_code == 200:
-            health_data = r.json()
-    except Exception:
-        health_data = None
 
-    if health_data:
-        st.success("Backend: Connected")
-        st.caption(f"Model: `{health_data.get('gemini_model')}`")
-        st.caption(f"Gemini Key: {'Configured' if health_data.get('gemini_configured') else 'Not Set'}")
-        st.caption(f"Indexed Chunks: {health_data.get('indexed_chunks', 0):,}")
-    else:
-        st.error("Backend: Disconnected")
-        st.caption(f"Expected at `{BACKEND_URL}`")
+with st.sidebar:
+    # 1. FinSight branding
+    st.markdown('<div class="finsight-brand">FinSight</div>', unsafe_allow_html=True)
+    st.markdown('<div class="finsight-sub">Financial Research Workspace</div>', unsafe_allow_html=True)
 
-    if st.button("New Research Session", use_container_width=True):
+    # 2. New chat button
+    if st.button("New chat", use_container_width=True, type="primary"):
         st.session_state["chat_turns"] = []
         st.session_state["session_id"] = None
+        st.session_state["nav_page"] = "Research"
         st.rerun()
 
-st.title("FinSight Financial Research Desk")
-
-if page == "Research Chat":
-    render_research_chat(
-        backend_url=BACKEND_URL,
-        gemini_configured=bool(health_data and health_data.get("gemini_configured")),
+    # 3. Navigation: Research, Companies, Sources
+    page = st.radio(
+        "Workspace",
+        options=["Research", "Companies", "Sources"],
+        index=["Research", "Companies", "Sources"].index(st.session_state.get("nav_page", "Research")),
+        label_visibility="collapsed",
     )
-elif page == "Company Overview":
-    render_company_dashboard(backend_url=BACKEND_URL)
+    st.session_state["nav_page"] = page
+
+    st.divider()
+
+    # 4. Add news articles (multiline URL input + Process URLs button)
+    st.markdown("**Add news articles**")
+    urls_text = st.text_area(
+        "Article URLs (one per line)",
+        placeholder="https://example.com/article-1\nhttps://example.com/article-2",
+        height=88,
+        key="sidebar_news_urls",
+    )
+    news_ticker = st.text_input("Ticker (optional)", placeholder="e.g., AAPL", key="sidebar_news_ticker").strip().upper()
+    if st.button("Process URLs", use_container_width=True):
+        url_lines = [u.strip() for u in (urls_text or "").splitlines() if u.strip()]
+        if not url_lines:
+            st.warning("Enter at least one URL.")
+        else:
+            sel_ids = list(st.session_state.get("selected_source_ids", []))
+            for idx, u in enumerate(url_lines, start=1):
+                with st.spinner(f"Processing URL {idx}/{len(url_lines)}..."):
+                    try:
+                        resp = httpx.post(
+                            f"{BACKEND_URL}/ingest/news",
+                            json={"url": u, "ticker": news_ticker or None},
+                            timeout=25.0,
+                        )
+                        if resp.status_code == 200:
+                            payload = resp.json()
+                            art = payload.get("article", {})
+                            aid = art.get("id")
+                            if aid and aid not in sel_ids:
+                                sel_ids.append(aid)
+                            if payload.get("status") == "duplicate" or payload.get("reused"):
+                                st.info(f"Duplicate reused: {art.get('title', u)}")
+                            else:
+                                st.success(f"Ingested ({art.get('content_status', 'ok')}): {art.get('title', u)}")
+                        else:
+                            detail = resp.json().get("detail", resp.text)
+                            st.error(f"Failed ({u}): {detail}")
+                    except Exception as exc:
+                        st.error(f"Failed ({u}): {exc}")
+            st.session_state["selected_source_ids"] = sel_ids
+
+    st.divider()
+
+    # 5. PDF uploader supporting multiple files
+    st.markdown("**Upload PDFs**")
+    up_files = st.file_uploader("Select PDF files", type=["pdf"], accept_multiple_files=True, key="sidebar_pdf_files")
+    pdf_ticker = st.text_input("PDF Ticker (optional)", placeholder="e.g., NFLX", key="sidebar_pdf_ticker").strip().upper()
+    if st.button("Upload PDFs", use_container_width=True):
+        if not up_files:
+            st.warning("Select one or more PDF files first.")
+        else:
+            sel_ids = list(st.session_state.get("selected_source_ids", []))
+            for idx, fobj in enumerate(up_files, start=1):
+                with st.spinner(f"Indexing {fobj.name} ({idx}/{len(up_files)})..."):
+                    try:
+                        files = {"file": (fobj.name, fobj.getvalue(), "application/pdf")}
+                        data = {"ticker": pdf_ticker, "company_name": "", "reporting_period": "unknown"}
+                        resp = httpx.post(f"{BACKEND_URL}/ingest/pdf", files=files, data=data, timeout=60.0)
+                        if resp.status_code == 200:
+                            res = resp.json()
+                            doc_id = res.get("doc_id")
+                            if doc_id and doc_id not in sel_ids:
+                                sel_ids.append(doc_id)
+                            if res.get("reused_existing") or res.get("status") == "already_indexed":
+                                st.info(
+                                    f"Duplicate reused: {res['filename']} "
+                                    f"(already indexed; total: {res.get('total_chunks', 0):,} chunks)."
+                                )
+                            else:
+                                st.success(
+                                    f"Indexed {res['filename']} ({res.get('chunks_added', 0)} chunks; "
+                                    f"total: {res.get('total_chunks', 0):,})."
+                                )
+                        else:
+                            st.error(f"Failed ({fobj.name}): {resp.json().get('detail', 'Upload failed')}")
+                    except Exception as exc:
+                        st.error(f"Failed ({fobj.name}): {exc}")
+            st.session_state["selected_source_ids"] = sel_ids
+
+    st.divider()
+
+    # 6. Recent chat history
+    st.markdown("**Recent chat history**")
+    try:
+        s_resp = httpx.get(f"{BACKEND_URL}/sessions", timeout=4.0)
+        sessions = s_resp.json().get("sessions", []) if s_resp.status_code == 200 else []
+    except Exception:
+        sessions = []
+
+    if not sessions:
+        st.caption("No recent conversations.")
+    else:
+        for sess in sessions[:8]:
+            sid = sess.get("session_id")
+            label = (sess.get("title") or "Untitled")[:36]
+            if st.button(label, key=f"hist_{sid}", use_container_width=True):
+                try:
+                    m_resp = httpx.get(f"{BACKEND_URL}/sessions/{sid}/messages", timeout=5.0)
+                    if m_resp.status_code == 200:
+                        msgs = m_resp.json().get("messages", [])
+                        turns = []
+                        cur_q = None
+                        for m in msgs:
+                            if m.get("role") == "user":
+                                cur_q = m.get("content", "")
+                            elif m.get("role") == "assistant" and cur_q is not None:
+                                turns.append({"query": cur_q, "text": m.get("content", "")})
+                                cur_q = None
+                        st.session_state["session_id"] = sid
+                        st.session_state["chat_turns"] = turns
+                        st.session_state["nav_page"] = "Research"
+                        st.rerun()
+                except Exception:
+                    pass
+
+if page == "Research":
+    with st.container(key="page_research"):
+        render_research_chat(
+            backend_url=BACKEND_URL,
+            gemini_configured=bool(health_data and health_data.get("gemini_configured")),
+        )
+elif page == "Companies":
+    with st.container(key="page_companies"):
+        render_company_dashboard(backend_url=BACKEND_URL)
 else:
-    render_ingestion_panel(backend_url=BACKEND_URL)
+    with st.container(key="page_sources"):
+        render_sources_page(backend_url=BACKEND_URL)

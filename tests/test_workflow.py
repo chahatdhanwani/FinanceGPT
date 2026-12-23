@@ -228,3 +228,40 @@ def test_bounded_post_synthesis_correction_pass() -> None:
     assert audit["correction_resolved"] is True
     assert audit["numbers_verified"] is True
     assert "50.0%" in result["final_response"]
+
+
+def test_sanitize_markdown_output_fixes_katex_and_citations() -> None:
+    from agents.workflow import _sanitize_markdown_output
+    from frontend.components.chat import _escape_streamlit_dollars
+
+    raw = (
+        "Check `[AAPL_10-K_2026-09-26.pdf (PDF Page 9)](https://sec.gov/a.htm)` "
+        "and [.ABNB_10K_2025-12-31.pdf, page 8](http://localhost:8501/local_upload://ABNB_10K_2025-12-31.pdf) "
+        "and Total Debt: \\14,719,000,000$ / $82,137,000,000."
+    )
+    cleaned = _sanitize_markdown_output(raw)
+    assert "`[" not in cleaned
+    assert "local_upload://" not in cleaned
+    assert "[.ABNB" not in cleaned
+    assert "\\14,719" not in cleaned
+    escaped = _escape_streamlit_dollars(cleaned)
+    assert "\\$14,719,000,000" in escaped
+    assert "\\$82,137,000,000" in escaped
+
+
+def test_selected_source_mode_blocks_external_financial_data() -> None:
+    fake_llm = ScriptedFakeLLM(
+        [
+            AIMessage(content="", tool_calls=[{"name": "financial_data", "args": {"tickers": ["AAPL"]}, "id": "c1"}]),
+            AIMessage(content="Only selected sources allowed."),
+            AIMessage(content="Selected sources only mode is active; external financial data was not fetched."),
+        ]
+    )
+    result = run_finsight_query(
+        user_query="Summarise the selected article",
+        scope_mode="selected",
+        selected_sources=[{"id": "news:GEN:abc123", "title": "Test Article", "doc_type": "news_article"}],
+        llm_factory=lambda: fake_llm,
+    )
+    assert result["financial_data"] == {}
+    assert "Selected sources only mode is active" in result["final_response"]

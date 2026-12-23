@@ -73,3 +73,13 @@ def test_markdown_and_pdf_report_export() -> None:
     pdf_resp = client.post("/reports/export/pdf", json=payload)
     assert pdf_resp.status_code == 200
     assert pdf_resp.content.startswith(b"%PDF-")
+
+
+def test_sources_endpoint_splits_my_sources_and_preloaded() -> None:
+    resp = client.get("/sources")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "my_sources" in body
+    assert "preloaded_kb" in body
+    assert isinstance(body["preloaded_kb"], list)
+    assert len(body["preloaded_kb"]) >= 10

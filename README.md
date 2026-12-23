@@ -135,8 +135,14 @@ Open `http://localhost:8501` in your browser.
 
 ### Automated Test Suite (`pytest`)
 
-- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **42 passed, 0 failed** (covers all 11 calculations, metric alias filtering, bank `not_applicable` handling, RAG chunking/filtering/confidence/lexical gating & `doc_ids`/`prefer_latest` scoping, SSRF blocking & news relevance filtering, intent-aware verification, post-synthesis audit & bounded correction, LangGraph fast conceptual path, and FastAPI endpoints/exports).
+- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **45 passed, 0 failed** (covers all 11 calculations, metric alias filtering, bank `not_applicable` handling, RAG chunking/filtering/confidence/lexical gating & `doc_ids`/`prefer_latest` scoping, SSRF blocking & news relevance/selected-only filtering, intent-aware verification, post-synthesis audit & bounded correction, LangGraph fast conceptual path, Markdown/KaTeX sanitization, and FastAPI endpoints/exports/sources).
 - **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **2 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling).
+
+### Redesigned UI Screenshots (`http://localhost:8501`)
+
+- Research workspace: `docs/screenshots/research_page.png`
+- Companies overview (`GOOGL` loaded via `yfinance`): `docs/screenshots/companies_page.png`
+- Sources management (`My sources` + `Preloaded knowledge base`): `docs/screenshots/sources_page.png`
 
 ### Evaluation Results (Offline Scripted vs. Live Gemini — Reported Separately)
 

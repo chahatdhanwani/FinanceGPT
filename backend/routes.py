@@ -15,13 +15,13 @@ from agents.orchestrator import verify_gemini_model
 from agents.workflow import run_finsight_query
 from backend.reports import build_markdown_report, build_pdf_report
 from backend.schemas import NewsIngestRequest, QueryRequest, QueryResponse, ReportExportRequest
-from backend.storage import SQLiteStore, load_manifest, upsert_manifest_entry
+from backend.storage import SQLiteStore, load_manifest, remove_manifest_entry, upsert_manifest_entry
 from config import DEMO_COMPANIES, settings
 from rag.retriever import index_pdf_document
 from rag.vector_store import FaissVectorStore
 from tools.financial_calculator import run_financial_calculation_tool
 from tools.financial_data import fetch_company_financials
-from tools.news_research import ingest_news_url
+from tools.news_research import ingest_news_url, remove_ingested_article
 
 logger = logging.getLogger("finsight.backend.routes")
 router = APIRouter()
@@ -83,7 +83,7 @@ def execute_agent_query(req: QueryRequest) -> QueryResponse:
     history = store.get_messages(sid, limit=10)
     prior_tickers = session.get("last_tickers", [])
 
-    # Resolve uploaded PDF metadata from manifest (selected IDs or any uploaded_pdf entries)
+    # Resolve uploaded PDFs & user-selected sources (PDFs + news articles) from manifest
     manifest_entries = load_manifest().get("entries", [])
     all_uploads = [
         {
@@ -95,11 +95,31 @@ def execute_agent_query(req: QueryRequest) -> QueryResponse:
         for e in manifest_entries
         if e.get("doc_type") == "uploaded_pdf"
     ]
-    if req.uploaded_doc_ids:
-        sel = set(req.uploaded_doc_ids)
-        uploaded_docs = [u for u in all_uploads if u.get("doc_id") in sel]
+
+    scope_mode = "selected" if req.scope_mode == "selected" else "all"
+    sel_ids = list(req.selected_source_ids or req.uploaded_doc_ids or [])
+    if req.uploaded_doc_ids and not req.selected_source_ids:
+        sel_set = set(req.uploaded_doc_ids)
+        uploaded_docs = [u for u in all_uploads if u.get("doc_id") in sel_set]
     else:
         uploaded_docs = all_uploads
+
+    selected_sources = []
+    if sel_ids:
+        sel_set = set(sel_ids)
+        for e in manifest_entries:
+            if e.get("id") in sel_set:
+                selected_sources.append(
+                    {
+                        "id": e.get("id"),
+                        "title": e.get("title"),
+                        "doc_type": e.get("doc_type"),
+                        "ticker": e.get("ticker", ""),
+                        "company_name": e.get("company_name", ""),
+                        "source_url": e.get("source_url", ""),
+                        "ingestion_status": e.get("ingestion_status", ""),
+                    }
+                )
 
     try:
         result = run_finsight_query(
@@ -108,6 +128,8 @@ def execute_agent_query(req: QueryRequest) -> QueryResponse:
             conversation_history=history,
             prior_tickers=prior_tickers,
             uploaded_docs=uploaded_docs,
+            scope_mode=scope_mode,
+            selected_sources=selected_sources,
         )
     except Exception as exc:
         logger.exception("Agent query execution failed")
@@ -219,7 +241,12 @@ async def upload_and_index_pdf(
             "data_origin": "live",
         }
     )
-    return {"status": "ok", "filename": safe_name, **idx_res}
+    return {
+        "status": "ok",
+        "filename": safe_name,
+        "reused_existing": idx_res.get("status") == "already_indexed",
+        **idx_res,
+    }
 
 
 @router.post("/ingest/news")
@@ -235,6 +262,32 @@ def ingest_news_article(req: NewsIngestRequest) -> Dict[str, Any]:
 @router.get("/manifest")
 def get_dataset_manifest() -> Dict[str, Any]:
     return load_manifest()
+
+
+@router.get("/sources")
+def list_sources() -> Dict[str, Any]:
+    """Return separated user-added sources (`my_sources`) and preloaded KB entries."""
+    entries = load_manifest().get("entries", [])
+    my_sources = []
+    preloaded_kb = []
+    for e in entries:
+        is_user_pdf = e.get("doc_type") == "uploaded_pdf"
+        is_user_news = e.get("doc_type") == "news_article" and str(e.get("local_path", "")).startswith("data/news_articles/ingested_urls.json")
+        if is_user_pdf or is_user_news:
+            my_sources.append(e)
+        else:
+            preloaded_kb.append(e)
+    return {"my_sources": my_sources, "preloaded_kb": preloaded_kb}
+
+
+@router.delete("/sources/{source_id:path}")
+def delete_user_source(source_id: str) -> Dict[str, Any]:
+    """Remove a user-added source from manifest and ingested URLs storage."""
+    removed_manifest = remove_manifest_entry(source_id)
+    removed_article = remove_ingested_article(source_id)
+    if not removed_manifest and not removed_article:
+        raise HTTPException(status_code=404, detail=f"Source '{source_id}' not found.")
+    return {"status": "removed", "source_id": source_id}
 
 
 @router.get("/sessions")

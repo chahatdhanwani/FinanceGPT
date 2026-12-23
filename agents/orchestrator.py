@@ -124,6 +124,8 @@ def build_agent_tools(shared_ctx: Dict[str, Any]):
     @tool("financial_data")
     def financial_data_tool(tickers: List[str], periods: int = 3, include_price_history: bool = True) -> str:
         """Retrieve structured financial statements, profiles, and stock prices for one or more company tickers via yfinance."""
+        if shared_ctx.get("scope_mode") == "selected":
+            return "financial_data blocked: Selected sources only mode is active. Use only the selected PDFs/articles for factual claims and numerical inputs."
         res = run_financial_data_tool(
             tickers=tickers,
             periods=periods,
@@ -200,7 +202,18 @@ def build_agent_tools(shared_ctx: Dict[str, Any]):
     ) -> str:
         """Search ingested Form 10-K filings and uploaded PDFs for relevant disclosures with page and source citations."""
         session_doc_ids = None
-        if uploaded_only:
+        if shared_ctx.get("scope_mode") == "selected":
+            sel_pdfs = [
+                s["id"]
+                for s in (shared_ctx.get("selected_sources") or [])
+                if s.get("doc_type") in ("uploaded_pdf", "10-K", "annual_report") and s.get("id")
+            ]
+            if not sel_pdfs:
+                return "document_retrieval status=no_results sufficient_evidence=False: No PDFs were selected in Selected sources only mode."
+            session_doc_ids = sel_pdfs
+            doc_type = None
+            ticker = None
+        elif uploaded_only:
             doc_type = "uploaded_pdf"
             up_docs = shared_ctx.get("uploaded_docs") or []
             if up_docs:
@@ -249,11 +262,26 @@ def build_agent_tools(shared_ctx: Dict[str, Any]):
         discover_live: bool = False,
     ) -> str:
         """Retrieve recent public financial news articles and press releases for qualitative business context."""
+        sel_article_ids = None
+        selected_only = False
+        if shared_ctx.get("scope_mode") == "selected":
+            selected_only = True
+            discover_live = False
+            sel_article_ids = [
+                s["id"]
+                for s in (shared_ctx.get("selected_sources") or [])
+                if s.get("doc_type") == "news_article" and s.get("id")
+            ]
+            if not sel_article_ids:
+                return "news_research status=no_articles: No news articles were selected in Selected sources only mode."
+
         res = run_news_research_tool(
             query=query,
             tickers=tickers,
             max_results=max_results,
             discover_live=discover_live,
+            article_ids=sel_article_ids,
+            selected_only=selected_only,
         )
         articles = res.get("articles", [])
         existing_news = shared_ctx.setdefault("news_evidence", [])

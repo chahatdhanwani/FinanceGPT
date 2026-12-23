@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any, Callable, Dict, List, Optional
@@ -44,6 +45,20 @@ def _message_text(msg: Any) -> str:
                 parts.append(str(item))
         return "\n".join(parts)
     return str(content)
+
+
+def _sanitize_markdown_output(text: str) -> str:
+    """Clean minor LLM formatting artifacts (backticked links, local_upload://, stray dots, KaTeX backslash numbers)."""
+    out = text or ""
+    # Unwrap backticked markdown links: `[Title](https://...)` -> [Title](https://...)
+    out = re.sub(r"`(\[[^\]]+\]\(https?://[^)]+\))`", r"\1", out)
+    # Replace local_upload:// links with plain label
+    out = re.sub(r"\[([^\]]+)\]\((?:https?://[^/]+/)?local_upload://[^)]+\)", r"\1", out)
+    # Remove stray leading dot before filenames in brackets: [.ABNB_10K_... -> [ABNB_10K_...
+    out = re.sub(r"\[\.([A-Za-z0-9_-]+\.pdf)", r"[\1", out)
+    # Fix stray backslash before currency numbers produced by LaTeX confusion: \14,719,000,000$ -> $14,719,000,000
+    out = re.sub(r"(?<!\\)\\(\d[\d,]*(?:\.\d+)?)\$?", r"$\1", out)
+    return out
 
 
 def _balance_document_evidence(doc_ev: List[Dict[str, Any]], limit: int = 8) -> List[Dict[str, Any]]:
@@ -84,6 +99,10 @@ def build_finsight_graph(
         uploaded_docs = state.get("uploaded_docs", []) or []
         if uploaded_docs:
             shared_ctx["uploaded_docs"] = uploaded_docs
+        scope_mode = state.get("scope_mode", "all") or "all"
+        selected_sources = state.get("selected_sources", []) or []
+        shared_ctx["scope_mode"] = scope_mode
+        shared_ctx["selected_sources"] = selected_sources
         tickers, intent, uploaded_only = extract_tickers_and_intent(
             query,
             prior_tickers=prior_tickers,
@@ -104,11 +123,19 @@ def build_finsight_graph(
         if tickers:
             hint_parts.append(f"Detected tickers: {', '.join(tickers)}")
         hint_parts.append(f"Intent: {intent}")
-        if uploaded_docs:
+        hint_parts.append(f"scope_mode={scope_mode}")
+        if scope_mode == "selected":
+            sel_summary = "; ".join(
+                f"{s.get('title')} (type={s.get('doc_type')}, id={s.get('id')})"
+                for s in selected_sources
+            )
+            hint_parts.append(f"Selected sources ONLY: [{sel_summary or 'NONE'}]")
+            hint_parts.append("IMPORTANT: scope_mode=selected — ONLY use document_retrieval/news_research on selected sources; do NOT call financial_data.")
+        elif uploaded_docs:
             up_summary = "; ".join(f"{d.get('filename')} (ticker={d.get('ticker') or 'N/A'}, doc_id={d.get('doc_id')})" for d in uploaded_docs[-5:])
             hint_parts.append(f"Session uploaded PDFs: [{up_summary}]")
-        if uploaded_only:
-            hint_parts.append("IMPORTANT: User asked about uploaded documents — call `document_retrieval` with `uploaded_only=True`!")
+            if uploaded_only:
+                hint_parts.append("IMPORTANT: User asked about uploaded documents — call `document_retrieval` with `uploaded_only=True`!")
         context_hint = f"\n[{' | '.join(hint_parts)}]"
         msgs.append(HumanMessage(content=f"{query}{context_hint}"))
 
@@ -362,7 +389,7 @@ def build_finsight_graph(
             ),
         ]
         response = invoke_with_backoff(llm, synth_msgs)
-        final_text = _message_text(response)
+        final_text = _sanitize_markdown_output(_message_text(response))
         tok = extract_token_usage(response)
 
         # Post-synthesis audit against verified tool outputs & source_references
@@ -385,7 +412,7 @@ def build_finsight_graph(
                 ),
             ]
             corr_resp = invoke_with_backoff(llm, corr_msgs)
-            final_text = _message_text(corr_resp)
+            final_text = _sanitize_markdown_output(_message_text(corr_resp))
             c_tok = extract_token_usage(corr_resp)
             tok["input_tokens"] += c_tok["input_tokens"]
             tok["output_tokens"] += c_tok["output_tokens"]
@@ -451,6 +478,7 @@ def build_finsight_graph(
             state.get("analysis_intent") == "general_concept"
             and not state.get("identified_companies")
             and not state.get("uploaded_only")
+            and state.get("scope_mode", "all") != "selected"
         ):
             return "generate_response"
         return "agent_reason"
@@ -504,6 +532,8 @@ def run_finsight_query(
     conversation_history: Optional[List[Dict[str, str]]] = None,
     prior_tickers: Optional[List[str]] = None,
     uploaded_docs: Optional[List[Dict[str, Any]]] = None,
+    scope_mode: str = "all",
+    selected_sources: Optional[List[Dict[str, Any]]] = None,
     llm_factory: Optional[Callable[[], Any]] = None,
 ) -> Dict[str, Any]:
     """Execute one end-to-end FinSight LangGraph turn."""
@@ -516,6 +546,9 @@ def run_finsight_query(
         "conversation_history": conversation_history or [],
         "identified_companies": prior_tickers or [],
         "uploaded_docs": uploaded_docs or [],
+        "scope_mode": scope_mode or "all",
+        "selected_sources": selected_sources or [],
+        "selected_source_ids": [s.get("id", "") for s in (selected_sources or []) if s.get("id")],
     }
     final_state = app.invoke(initial_state)
     final_state["duration_ms"] = round((time.perf_counter() - t0) * 1000, 1)
