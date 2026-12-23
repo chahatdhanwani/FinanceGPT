@@ -19,7 +19,7 @@ from frontend.components.dashboard import render_company_dashboard
 from frontend.components.sources import render_sources_page
 
 st.set_page_config(
-    page_title="FinSight",
+    page_title="FinanceGPT — Agentic Financial Research & Analysis Platform",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -90,9 +90,9 @@ except Exception:
     health_data = None
 
 with st.sidebar:
-    # 1. FinSight branding
-    st.markdown('<div class="finsight-brand">FinSight</div>', unsafe_allow_html=True)
-    st.markdown('<div class="finsight-sub">Financial Research</div>', unsafe_allow_html=True)
+    # 1. FinanceGPT branding
+    st.markdown('<div class="finsight-brand">FinanceGPT</div>', unsafe_allow_html=True)
+    st.markdown('<div class="finsight-sub">Agentic Financial Research &amp; Analysis Platform</div>', unsafe_allow_html=True)
 
     # 2. New chat button
     if st.button("New chat", use_container_width=True, type="primary"):

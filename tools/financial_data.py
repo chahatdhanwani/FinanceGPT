@@ -106,7 +106,8 @@ def _extract_statement_periods(
                     if found_val is not None:
                         break
             period_data[canonical_name] = found_val
-        result[period_str] = period_data
+        if any(v is not None for v in period_data.values()):
+            result[period_str] = period_data
     return result
 
 

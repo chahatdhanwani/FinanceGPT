@@ -338,7 +338,7 @@ def export_markdown_report(req: ReportExportRequest) -> Response:
     return Response(
         content=md_text.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="finsight_report.md"'},
+        headers={"Content-Disposition": 'attachment; filename="financegpt_report.md"'},
     )
 
 
@@ -348,5 +348,5 @@ def export_pdf_report(req: ReportExportRequest) -> Response:
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="finsight_report.pdf"'},
+        headers={"Content-Disposition": 'attachment; filename="financegpt_report.pdf"'},
     )

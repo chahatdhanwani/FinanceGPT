@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
 
 def build_revenue_profit_chart(ticker: str, statements_by_period: Dict[str, Dict[str, Any]], currency: str = "USD") -> go.Figure:
@@ -73,34 +74,54 @@ def build_price_history_chart(ticker: str, price_history: List[Dict[str, Any]], 
 
 
 def build_comparison_chart(comparison_table: List[Dict[str, Any]], tickers: List[str]) -> go.Figure:
-    target_metrics = ["gross_profit_margin", "operating_profit_margin", "net_profit_margin", "return_on_equity", "current_ratio", "debt_to_equity"]
-    rows = [r for r in comparison_table if r.get("metric") in target_metrics]
-    fig = go.Figure()
+    pct_metrics = ["gross_profit_margin", "operating_profit_margin", "net_profit_margin", "return_on_equity"]
+    mult_metrics = ["current_ratio", "debt_to_equity"]
+    pct_rows = [r for r in comparison_table if r.get("metric") in pct_metrics]
+    mult_rows = [r for r in comparison_table if r.get("metric") in mult_metrics]
+
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=("Profitability & Returns (%)", "Liquidity & Leverage (x)"),
+        horizontal_spacing=0.14,
+    )
     palette = ["#0F172A", "#0D9488", "#D97706", "#7C3AED"]
     for idx, tk in enumerate(tickers):
-        vals = []
-        for r in rows:
-            raw = r.get(f"{tk}_raw")
-            if raw is None:
-                vals.append(0.0)
-            elif r["metric"] in ("gross_profit_margin", "operating_profit_margin", "net_profit_margin", "return_on_equity"):
-                vals.append(round(float(raw) * 100, 2))
-            else:
-                vals.append(round(float(raw), 2))
-        fig.add_trace(
-            go.Bar(
-                name=tk,
-                x=[r["metric"].replace("_", " ").title() for r in rows],
-                y=vals,
-                marker_color=palette[idx % len(palette)],
+        color = palette[idx % len(palette)]
+        pct_vals = [round(float(r[f"{tk}_raw"]) * 100, 2) if r.get(f"{tk}_raw") is not None else 0.0 for r in pct_rows]
+        mult_vals = [round(float(r[f"{tk}_raw"]), 2) if r.get(f"{tk}_raw") is not None else 0.0 for r in mult_rows]
+        if pct_rows:
+            fig.add_trace(
+                go.Bar(
+                    name=tk,
+                    legendgroup=tk,
+                    x=[r["metric"].replace("_", " ").title() for r in pct_rows],
+                    y=pct_vals,
+                    marker_color=color,
+                ),
+                row=1,
+                col=1,
             )
-        )
+        if mult_rows:
+            fig.add_trace(
+                go.Bar(
+                    name=tk,
+                    legendgroup=tk,
+                    showlegend=not bool(pct_rows),
+                    x=[r["metric"].replace("_", " ").title() for r in mult_rows],
+                    y=mult_vals,
+                    marker_color=color,
+                ),
+                row=1,
+                col=2,
+            )
+    fig.update_yaxes(title_text="%", row=1, col=1)
+    fig.update_yaxes(title_text="Multiple (x)", row=1, col=2)
     fig.update_layout(
-        title=dict(text="Key Metrics Comparison (% Margins/ROE, x Ratios)", x=0, font=dict(size=14)),
         barmode="group",
         template="plotly_white",
-        height=340,
-        margin=dict(l=16, r=16, t=52, b=64),
+        height=350,
+        margin=dict(l=16, r=16, t=48, b=64),
         legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0),
     )
     return fig

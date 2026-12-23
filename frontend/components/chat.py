@@ -92,19 +92,19 @@ def _render_result_details(res: dict, backend_url: str, key_prefix: str) -> None
         with st.expander("Export Report", expanded=False):
             c1, c2 = st.columns(2)
             payload = {
-                "title": f"FinSight Report — {', '.join(res.get('identified_companies', [])) or 'Research'}",
+                "title": f"FinanceGPT Report — {', '.join(res.get('identified_companies', [])) or 'Research'}",
                 "structured_report": res["structured_report"],
             }
             with c1:
                 if st.button("Prepare Markdown", key=f"{key_prefix}_md_btn"):
                     r = httpx.post(f"{backend_url}/reports/export/markdown", json=payload, timeout=20.0)
                     if r.status_code == 200:
-                        st.download_button("Download .md", data=r.content, file_name="finsight_report.md", mime="text/markdown", key=f"{key_prefix}_md_dl")
+                        st.download_button("Download .md", data=r.content, file_name="financegpt_report.md", mime="text/markdown", key=f"{key_prefix}_md_dl")
             with c2:
                 if st.button("Prepare PDF", key=f"{key_prefix}_pdf_btn"):
                     r = httpx.post(f"{backend_url}/reports/export/pdf", json=payload, timeout=25.0)
                     if r.status_code == 200:
-                        st.download_button("Download .pdf", data=r.content, file_name="finsight_report.pdf", mime="application/pdf", key=f"{key_prefix}_pdf_dl")
+                        st.download_button("Download .pdf", data=r.content, file_name="financegpt_report.pdf", mime="application/pdf", key=f"{key_prefix}_pdf_dl")
 
 
 def render_research_chat(backend_url: str, gemini_configured: bool) -> None:

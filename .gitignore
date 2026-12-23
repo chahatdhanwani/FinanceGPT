@@ -24,6 +24,7 @@ data/annual_reports/*.pdf
 data/annual_reports/*.htm
 data/annual_reports/*.html
 data/annual_reports/uploads/
+data/news_articles/ingested_urls.json
 
 # Evaluation scratch artifacts (keep final summary JSON/MD you choose to commit)
 *.log

@@ -115,20 +115,22 @@ def render_company_dashboard(backend_url: str) -> None:
     calc = payload["calculated_metrics"]
     prof = fin.get("profile", {})
     currency = fin.get("currency", "USD")
+    price_currency = prof.get("price_currency") or currency
     latest = calc.get("latest_period")
     stmts = fin.get("statements_by_period", {})
     latest_stmt = stmts.get(latest, {}) if latest else {}
     latest_metrics = calc.get("metrics_by_period", {}).get(latest, {}) if latest else {}
 
+    curr_label = f"Statements: {currency} | Market: {price_currency}" if price_currency != currency else f"Currency: {currency}"
     st.markdown(f"#### {prof.get('company_name', ticker)} ({ticker})")
     st.caption(
         f"Sector: {prof.get('sector') or 'N/A'} | Exchange: {prof.get('exchange') or 'N/A'} | "
-        f"Latest Period: {latest or 'N/A'} | Currency: {currency} | Source: yfinance"
+        f"Fiscal Year-End: {latest or 'N/A'} | {curr_label} | Source: yfinance"
     )
 
     # 2 rows of 3 KPIs so values and labels never truncate on narrow screens
     r1c1, r1c2, r1c3 = st.columns(3)
-    r1c1.metric("Market Cap", _fmt_compact_currency(prof.get("market_cap"), currency))
+    r1c1.metric("Market Cap", _fmt_compact_currency(prof.get("market_cap"), price_currency))
     r1c2.metric("Revenue", _fmt_compact_currency(latest_stmt.get("revenue"), currency))
     r1c3.metric("Net Income", _fmt_compact_currency(latest_stmt.get("net_income"), currency))
 

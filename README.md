@@ -1,14 +1,14 @@
-# FinSight — Agentic Financial Research & Analysis Platform
+# FinanceGPT — Agentic Financial Research & Analysis Platform
 
-FinSight is an end-to-end agentic financial research assistant built with **Python 3.11**, **LangGraph**, **Google Gemini**, **FastAPI**, **Streamlit**, **yfinance**, **PyMuPDF**, **Sentence Transformers**, **FAISS**, **Pandas/NumPy**, and **ReportLab**.
+FinanceGPT is an agentic extension of my original **FinanceGPT Research Tool** — an end-to-end agentic financial research assistant built with **Python 3.11**, **LangGraph**, **Google Gemini**, **FastAPI**, **Streamlit**, **yfinance**, **PyMuPDF**, **Sentence Transformers**, **FAISS**, **Pandas/NumPy**, and **ReportLab**.
 
-Unlike a conventional chatbot or fixed RAG pipeline, FinSight autonomously understands user intent, selects only the tools required for a query, executes deterministic financial calculations, verifies results through a **mandatory verification node**, and generates evidence-backed financial analysis with downloadable **Markdown** and **PDF** reports.
+Unlike a conventional chatbot or fixed RAG pipeline, FinanceGPT autonomously understands user intent, selects only the tools required for a query, executes deterministic financial calculations, verifies results through a **mandatory verification node**, and generates evidence-backed financial analysis with downloadable **Markdown** and **PDF** reports.
 
 ---
 
 ## Problem Statement
 
-Financial research requires combining structured numerical statements, dense annual filings (Form 10-K), and qualitative news—while avoiding LLM arithmetic hallucinations, ungrounded citations, and silent comparisons across mismatched fiscal calendars or currencies. FinSight solves this with strict separation of concerns:
+Financial research requires combining structured numerical statements, dense annual filings (Form 10-K), and qualitative news—while avoiding LLM arithmetic hallucinations, ungrounded citations, and silent comparisons across mismatched fiscal calendars or currencies. FinanceGPT solves this with strict separation of concerns:
 
 - **One LangGraph orchestrator** dynamically routes across **exactly four specialised tools**.
 - **Deterministic Python/Pandas/NumPy** performs all financial math and risk threshold checks.
@@ -137,8 +137,8 @@ Open `http://localhost:8501` in your browser.
 
 ### Automated Test Suite (`pytest`)
 
-- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **45 passed, 0 failed** (covers all 11 calculations, metric alias filtering, bank `not_applicable` handling, RAG chunking/filtering/confidence/lexical gating & `doc_ids`/`prefer_latest` scoping, SSRF blocking & news relevance/selected-only filtering, intent-aware verification, post-synthesis audit & bounded correction, LangGraph fast conceptual path, Markdown/KaTeX sanitization, and FastAPI endpoints/exports/sources).
-- **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **2 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling).
+- **Offline unit & integration suite:** `.venv/bin/pytest tests/ -m "not live" -v` → **49 passed, 0 failed** (covers all 11 calculations, metric alias filtering, bank `not_applicable` handling, dynamic `yfinance.Search` equity filtering & caching, RAG chunking/filtering/confidence/lexical gating & `doc_ids`/`prefer_latest` scoping, SSRF blocking & news relevance/selected-only filtering, intent-aware verification, post-synthesis audit & bounded correction, LangGraph fast conceptual path, Markdown/KaTeX sanitization, and FastAPI endpoints/exports/sources).
+- **Live `yfinance` tests:** `.venv/bin/pytest tests/test_financial_data.py -m live -v` → **3 passed, 0 failed** (AAPL/MSFT retrieval, SQLite cache hit, invalid ticker handling, and 7-company dynamic name resolution + out-of-KB calculations).
 
 ### Redesigned UI Screenshots (`http://localhost:8501`)
 

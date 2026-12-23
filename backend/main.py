@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="FinSight API",
+    title="FinanceGPT API",
     description="Agentic Financial Research & Analysis Platform Backend",
     version="0.1.0",
     lifespan=lifespan,

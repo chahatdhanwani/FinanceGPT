@@ -41,5 +41,5 @@ class NewsIngestRequest(BaseModel):
 
 
 class ReportExportRequest(BaseModel):
-    title: str = Field(default="FinSight Financial Research Report", max_length=160)
+    title: str = Field(default="FinanceGPT Financial Research Report", max_length=160)
     structured_report: Dict[str, Any]
