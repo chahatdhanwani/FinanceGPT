@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 import pandas as pd
 import streamlit as st
@@ -26,22 +28,32 @@ def _fmt_compact_currency(val: float | None, currency: str = "USD") -> str:
     return f"{currency} {val:,.1f}"
 
 
-def _resolve_ticker_query(raw: str) -> str:
-    from agents.orchestrator import COMPANY_NAME_TO_TICKER
+_DIRECT_TICKER_RE = re.compile(r"^[A-Z]{1,6}(?:[.-][A-Z]{1,4})?$")
 
-    q = (raw or "").strip()
+
+def _lookup_company_matches(backend_url: str, raw_query: str) -> dict:
+    q = (raw_query or "").strip()
     if not q:
-        return "AAPL"
+        return {"matches": [{"symbol": "AAPL", "name": "Apple Inc.", "exchange": "NASDAQ"}], "best_ticker": "AAPL", "ambiguous": False}
     q_up = q.upper()
     if q_up in DEMO_COMPANIES:
-        return q_up
-    q_low = q.lower()
-    if q_low in COMPANY_NAME_TO_TICKER:
-        return COMPANY_NAME_TO_TICKER[q_low]
-    for tk, meta in DEMO_COMPANIES.items():
-        if q_low in meta.name.lower():
-            return tk
-    return q_up
+        meta = DEMO_COMPANIES[q_up]
+        return {"matches": [{"symbol": q_up, "name": meta.name, "exchange": "US"}], "best_ticker": q_up, "ambiguous": False}
+    if " " not in q and q == q_up and _DIRECT_TICKER_RE.match(q_up):
+        return {"matches": [{"symbol": q_up, "name": q_up, "exchange": ""}], "best_ticker": q_up, "ambiguous": False}
+
+    cache_key = f"search_cache_{q.lower()}"
+    if cache_key in st.session_state:
+        return st.session_state[cache_key]
+    try:
+        r = httpx.get(f"{backend_url}/companies/search", params={"q": q, "max_results": 6}, timeout=12.0)
+        if r.status_code == 200:
+            data = r.json()
+            st.session_state[cache_key] = data
+            return data
+    except Exception as exc:
+        return {"matches": [], "best_ticker": None, "ambiguous": False, "error": str(exc)}
+    return {"matches": [], "best_ticker": None, "ambiguous": False}
 
 
 def render_company_dashboard(backend_url: str) -> None:
@@ -60,8 +72,27 @@ def render_company_dashboard(backend_url: str) -> None:
     with c_btn:
         load_clicked = st.button("Load", use_container_width=True, type="primary")
 
-    ticker = _resolve_ticker_query(raw_query)
+    search_res = _lookup_company_matches(backend_url, raw_query)
+    matches = search_res.get("matches", [])
     st.session_state["company_search_query"] = raw_query
+
+    if not matches:
+        st.info(
+            f"No publicly traded equity found for '{raw_query}'. "
+            "It may be a private company, delisted, or misspelled—try entering its exact stock ticker."
+        )
+        return
+
+    if len(matches) > 1:
+        selected_match = st.selectbox(
+            "Matching companies & exchanges",
+            options=matches,
+            format_func=lambda m: f"{m['symbol']} — {m['name']}" + (f" ({m['exchange']})" if m.get("exchange") else ""),
+            key=f"match_sel_{raw_query.strip().lower()}",
+        )
+        ticker = selected_match["symbol"]
+    else:
+        ticker = matches[0]["symbol"]
 
     if f"overview_{ticker}" not in st.session_state or load_clicked:
         with st.spinner(f"Loading financial data for {ticker}..."):

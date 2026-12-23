@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -128,6 +129,93 @@ def _merge_periods(
         combined.update(cf_periods.get(p, {}))
         merged[p] = combined
     return all_periods, merged
+
+
+_TICKER_LIKE_RE = re.compile(r"^[A-Z]{1,6}(?:[.-][A-Z]{1,4})?$")
+
+
+def search_company_tickers(
+    query: str,
+    max_results: int = 6,
+    store: Optional[SQLiteStore] = None,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
+    """Dynamically resolve a company name or ticker via yfinance.Search with SQLite caching."""
+    q = (query or "").strip()
+    if not q or len(q) < 2:
+        return {"query": q, "matches": [], "best_ticker": None, "ambiguous": False, "cache_hit": False}
+
+    db = store or SQLiteStore()
+    cache_key = f"yf_search:{q.lower()}"
+    if use_cache:
+        cached = db.cache_get(cache_key)
+        if cached is not None:
+            out = dict(cached)
+            out["cache_hit"] = True
+            return out
+
+    matches: List[Dict[str, Any]] = []
+    seen_symbols = set()
+    try:
+        search_obj = yf.Search(q, max_results=max(max_results * 2, 10))
+        for item in search_obj.quotes or []:
+            if item.get("quoteType") != "EQUITY":
+                continue
+            sym = (item.get("symbol") or "").strip().upper()
+            if not sym or sym in seen_symbols:
+                continue
+            seen_symbols.add(sym)
+            name = (item.get("shortname") or item.get("longname") or sym).strip()
+            exchange = (item.get("exchDisp") or item.get("exchange") or "").strip()
+            matches.append(
+                {
+                    "symbol": sym,
+                    "name": name,
+                    "exchange": exchange,
+                    "quote_type": "EQUITY",
+                    "sector": (item.get("sectorDisp") or item.get("sector") or "").strip(),
+                }
+            )
+            if len(matches) >= max_results:
+                break
+    except Exception as exc:
+        logger.warning("yfinance.Search failed for %r: %s", q, exc)
+        return {
+            "query": q,
+            "matches": [],
+            "best_ticker": None,
+            "ambiguous": False,
+            "cache_hit": False,
+            "error": str(exc),
+        }
+
+    result = {
+        "query": q,
+        "matches": matches,
+        "best_ticker": matches[0]["symbol"] if matches else None,
+        "ambiguous": len(matches) > 1,
+        "cache_hit": False,
+    }
+    if use_cache and matches:
+        db.cache_set(cache_key, "yf_search", result, ttl_seconds=86400)
+    return result
+
+
+def resolve_company_ticker(
+    query: str,
+    store: Optional[SQLiteStore] = None,
+) -> Optional[str]:
+    """Resolve a company name or ticker string to its best public equity ticker, or None."""
+    q = (query or "").strip()
+    if not q:
+        return None
+    q_up = q.upper()
+    if q_up in DEMO_COMPANIES:
+        return q_up
+    if " " not in q and _TICKER_LIKE_RE.match(q_up) and q == q_up:
+        return q_up
+    res = search_company_tickers(q, max_results=5, store=store)
+    return res.get("best_ticker")
 
 
 def fetch_company_financials(

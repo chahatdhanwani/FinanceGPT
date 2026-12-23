@@ -20,7 +20,7 @@ from config import DEMO_COMPANIES, settings
 from rag.retriever import index_pdf_document
 from rag.vector_store import FaissVectorStore
 from tools.financial_calculator import run_financial_calculation_tool
-from tools.financial_data import fetch_company_financials
+from tools.financial_data import fetch_company_financials, search_company_tickers
 from tools.news_research import ingest_news_url, remove_ingested_article
 
 logger = logging.getLogger("finsight.backend.routes")
@@ -51,6 +51,12 @@ def health_check() -> Dict[str, Any]:
 @router.get("/health/gemini")
 def gemini_model_check() -> Dict[str, Any]:
     return verify_gemini_model()
+
+
+@router.get("/companies/search")
+def search_companies(q: str, max_results: int = 6) -> Dict[str, Any]:
+    store = _get_store()
+    return search_company_tickers(query=q, max_results=max_results, store=store)
 
 
 @router.get("/companies/{ticker}")

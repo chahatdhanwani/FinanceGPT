@@ -13,7 +13,7 @@ from langchain_core.tools import tool
 from config import MODEL_REFERENCE_PRICING_PER_1M, settings
 from tools.document_retrieval import run_document_retrieval_tool
 from tools.financial_calculator import run_financial_calculation_tool
-from tools.financial_data import run_financial_data_tool
+from tools.financial_data import resolve_company_ticker, run_financial_data_tool
 from tools.news_research import run_news_research_tool
 
 logger = logging.getLogger("finsight.agents.orchestrator")
@@ -126,8 +126,13 @@ def build_agent_tools(shared_ctx: Dict[str, Any]):
         """Retrieve structured financial statements, profiles, and stock prices for one or more company tickers via yfinance."""
         if shared_ctx.get("scope_mode") == "selected":
             return "financial_data blocked: Selected sources only mode is active. Use only the selected PDFs/articles for factual claims and numerical inputs."
+        resolved_tickers: List[str] = []
+        for t in tickers or []:
+            rt = resolve_company_ticker(t) or t.strip().upper()
+            if rt and rt not in resolved_tickers:
+                resolved_tickers.append(rt)
         res = run_financial_data_tool(
-            tickers=tickers,
+            tickers=resolved_tickers,
             periods=periods,
             include_price_history=include_price_history,
         )
@@ -394,6 +399,31 @@ def extract_tickers_and_intent(
         "how does compound",
     )
     is_conceptual_phrasing = any(q_low.strip().startswith(c) or c in q_low for c in conceptual_cues)
+    has_financial_entity_cue = any(
+        w in q_low
+        for w in (
+            "tell me about ", "make money", "debt", "revenue", "margin", "ratio",
+            "roe", "roa", "fcf", "free cash flow", "compare", "financial",
+            "stock", "10-k", "annual report", "news", "profitability", "liquidity",
+        )
+    )
+
+    # Dynamic yfinance.Search fallback for capitalized company names (e.g., Netflix, Morgan Stanley, Reliance Industries)
+    _STOP_ENTITY_WORDS = {
+        "What", "How", "Why", "Tell", "Compare", "Calculate", "Explain", "Summarize",
+        "Summary", "Give", "Show", "Does", "Are", "Is", "The", "Its", "Both", "Selected",
+        "Revenue", "Profit", "Debt", "Risk", "Risks", "Annual", "Report", "Recent",
+        "News", "Compound", "Interest", "India", "Mars", "Mining", "Division",
+    }
+    if not (is_conceptual_phrasing and not has_financial_entity_cue):
+        for phrase in re.findall(r"\b[A-Z][a-zA-Z0-9&.-]+(?:\s+[A-Z][a-zA-Z0-9&.-]+){0,3}\b", query or ""):
+            if phrase in _STOP_ENTITY_WORDS or phrase.upper() in NON_TICKER_WORDS:
+                continue
+            if phrase.lower() in COMPANY_NAME_TO_TICKER or phrase.upper() in found:
+                continue
+            resolved = resolve_company_ticker(phrase)
+            if resolved and resolved not in found:
+                found.append(resolved)
     has_followup_pronoun = any(
         re.search(pat, q_low)
         for pat in (
